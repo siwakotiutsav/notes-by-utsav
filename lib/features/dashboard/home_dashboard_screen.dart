@@ -205,7 +205,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<PaperType>(
-                          initialValue: paperType,
+                          value: paperType,
                           decoration: const InputDecoration(labelText: 'Paper'),
                           items: PaperType.values
                               .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
@@ -216,7 +216,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: DropdownButtonFormField<PageSizePreset>(
-                          initialValue: pageSize,
+                          value: pageSize,
                           decoration: const InputDecoration(labelText: 'Size'),
                           items: PageSizePreset.values
                               .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
@@ -238,7 +238,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   if (widget.libraryController.folders.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String?>(
-                      initialValue: folderId,
+                      value: folderId,
                       decoration: const InputDecoration(labelText: 'Folder (optional)'),
                       items: [
                         const DropdownMenuItem(value: null, child: Text('No Folder')),

@@ -613,7 +613,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<PaperType>(
-                initialValue: paperType,
+                value: paperType,
                 decoration: const InputDecoration(labelText: 'Paper Style'),
                 items: PaperType.values
                     .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))

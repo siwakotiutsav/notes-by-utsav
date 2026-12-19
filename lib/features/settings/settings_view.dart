@@ -410,7 +410,7 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     const SizedBox(height: 14),
                     DropdownButtonFormField<UiDensity>(
-                      initialValue: s.density,
+                      value: s.density,
                       decoration: const InputDecoration(labelText: 'Interface Density'),
                       items: UiDensity.values
                           .map((d) => DropdownMenuItem(value: d, child: Text(d.label)))
@@ -435,7 +435,7 @@ class _SettingsViewState extends State<SettingsView> {
                 child: Column(
                   children: [
                     DropdownButtonFormField<PenType>(
-                      initialValue: s.defaultPenType,
+                      value: s.defaultPenType,
                       decoration: const InputDecoration(labelText: 'Default Pen'),
                       items: PenType.values
                           .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
@@ -448,7 +448,7 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<PaperType>(
-                      initialValue: s.defaultPaperType,
+                      value: s.defaultPaperType,
                       decoration: const InputDecoration(labelText: 'Default Paper Type'),
                       items: PaperType.values
                           .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
@@ -461,7 +461,7 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<ToolbarPosition>(
-                      initialValue: s.toolbarPosition,
+                      value: s.toolbarPosition,
                       decoration: const InputDecoration(labelText: 'Toolbar Location'),
                       items: ToolbarPosition.values
                           .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
@@ -474,7 +474,7 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<WritingHand>(
-                      initialValue: s.writingHand,
+                      value: s.writingHand,
                       decoration: const InputDecoration(labelText: 'Preferred Writing Hand'),
                       items: WritingHand.values
                           .map((h) => DropdownMenuItem(value: h, child: Text(h.label)))
@@ -623,7 +623,7 @@ class _SettingsViewState extends State<SettingsView> {
                     ],
                     const Divider(height: 24),
                     DropdownButtonFormField<BackupFrequency>(
-                      initialValue: s.backupFrequency,
+                      value: s.backupFrequency,
                       decoration: const InputDecoration(labelText: 'Automatic Backup Frequency'),
                       items: BackupFrequency.values
                           .map((f) => DropdownMenuItem(value: f, child: Text(f.label)))

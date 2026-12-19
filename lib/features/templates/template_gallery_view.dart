@@ -83,7 +83,7 @@ class _TemplateGalleryViewState extends State<TemplateGalleryView> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<PaperType>(
-                    initialValue: paperType,
+                    value: paperType,
                     decoration: const InputDecoration(labelText: 'Base Paper Pattern'),
                     items: PaperType.values
                         .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
