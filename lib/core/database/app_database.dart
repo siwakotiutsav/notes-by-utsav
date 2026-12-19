@@ -343,11 +343,19 @@ class AppDatabase {
     final withChecksum = notebook.copyWith(
       checksum: notebook.computeContentChecksum(),
     );
-    await db.insert(
+    final map = withChecksum.toDbMap();
+    // Use UPDATE-then-INSERT instead of ConflictAlgorithm.replace because
+    // SQLite REPLACE deletes the parent row first, which triggers ON DELETE CASCADE
+    // on child `pages` rows.
+    final updated = await db.update(
       'notebooks',
-      withChecksum.toDbMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      map,
+      where: 'id = ?',
+      whereArgs: [notebook.id],
     );
+    if (updated == 0) {
+      await db.insert('notebooks', map);
+    }
   }
 
   Future<void> softDeleteNotebook(String id, String ownerUid) async {
