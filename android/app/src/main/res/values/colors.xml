@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#151A30</color>
+    <color name="brand_obsidian">#151A30</color>
+    <color name="brand_ivory">#F7F5F0</color>
+    <color name="brand_indigo">#4E68F5</color>
+    <color name="brand_amber">#E2A44D</color>
+</resources>

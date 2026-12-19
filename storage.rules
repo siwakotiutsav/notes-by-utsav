@@ -1,0 +1,19 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny all public access by default.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Strict per-user binary storage namespace (PDFs, images, audio, .nbu backups).
+    match /users/{userId}/{allUserFiles=**} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      // Enforce authenticated owner & sane max upload size (150 MB per artifact).
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.size < 150 * 1024 * 1024;
+    }
+  }
+}

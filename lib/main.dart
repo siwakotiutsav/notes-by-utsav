@@ -1,0 +1,172 @@
+import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
+import 'core/branding/app_branding.dart';
+import 'core/database/app_database.dart';
+import 'core/services/settings_service.dart';
+import 'core/services/stylus_platform_service.dart';
+import 'core/theme/app_theme.dart';
+import 'features/audio/audio_note_service.dart';
+import 'features/auth/auth_service.dart';
+import 'features/auth/welcome_screen.dart';
+import 'features/backup/backup_service.dart';
+import 'features/dashboard/home_dashboard_screen.dart';
+import 'features/notebooks/notebook_repository.dart';
+import 'features/sync/cloud_sync_service.dart';
+import 'firebase_options.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await FirebaseBootstrap.tryInitialize();
+  await StylusPlatformService.setUnbufferedStylus(true);
+
+  final settingsController = SettingsController();
+  await settingsController.load();
+
+  final db = AppDatabase();
+  final authController = AuthController();
+  await authController.initialize();
+
+  final libraryController = LibraryController(db: db);
+  await libraryController.setActiveOwner(authController.activeOwnerUid);
+
+  final syncController = CloudSyncController(db: db);
+  syncController.startConnectivityMonitoring(
+    activeUidProvider: () => authController.activeOwnerUid,
+    autoSyncAllowedProvider: () =>
+        settingsController.settings.autoCloudSync &&
+        settingsController.settings.cloudConsentGranted,
+  );
+  await syncController.refreshPendingCount(authController.activeOwnerUid);
+
+  final backupService = BackupRestoreService(db: db);
+  final audioController = AudioNoteController(db: db);
+
+  runApp(NotesByUtsavApp(
+    settingsController: settingsController,
+    authController: authController,
+    libraryController: libraryController,
+    syncController: syncController,
+    backupService: backupService,
+    audioController: audioController,
+  ));
+}
+
+class NotesByUtsavApp extends StatefulWidget {
+  const NotesByUtsavApp({
+    super.key,
+    required this.settingsController,
+    required this.authController,
+    required this.libraryController,
+    required this.syncController,
+    required this.backupService,
+    required this.audioController,
+  });
+
+  final SettingsController settingsController;
+  final AuthController authController;
+  final LibraryController libraryController;
+  final CloudSyncController syncController;
+  final BackupRestoreService backupService;
+  final AudioNoteController audioController;
+
+  @override
+  State<NotesByUtsavApp> createState() => _NotesByUtsavAppState();
+}
+
+class _NotesByUtsavAppState extends State<NotesByUtsavApp> {
+  bool _unlocked = true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.settingsController.settings.appLockEnabled) {
+      _unlocked = false;
+      _authenticateLock();
+    }
+  }
+
+  Future<void> _authenticateLock() async {
+    try {
+      final localAuth = LocalAuthentication();
+      final ok = await localAuth.authenticate(
+        localizedReason: 'Unlock Notes by Utsav',
+      );
+      if (mounted) setState(() => _unlocked = ok);
+    } catch (_) {
+      if (mounted) setState(() => _unlocked = true);
+    }
+  }
+
+  Future<void> _handleAccountSwitch() async {
+    await widget.libraryController
+        .setActiveOwner(widget.authController.activeOwnerUid);
+    await widget.syncController
+        .refreshPendingCount(widget.authController.activeOwnerUid);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        widget.settingsController,
+        widget.authController,
+      ]),
+      builder: (context, _) {
+        final s = widget.settingsController.settings;
+        return MaterialApp(
+          title: UtsavBrand.appName,
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(s.accent, s.density),
+          darkTheme: AppTheme.dark(s.accent, s.density),
+          themeMode: s.themeMode,
+          home: !_unlocked
+              ? Scaffold(
+                  body: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const UtsavBrandLogo(size: 72, borderRadius: 18),
+                        const SizedBox(height: 18),
+                        const Text(
+                          'Notes by Utsav is Locked',
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.lock_open_rounded),
+                          label: const Text('Unlock'),
+                          onPressed: _authenticateLock,
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : !s.hasCompletedOnboarding
+                  ? WelcomeScreen(
+                      auth: widget.authController,
+                      onContinueOffline: () async {
+                        await widget.settingsController
+                            .update(s.copyWith(hasCompletedOnboarding: true));
+                      },
+                      onSignedInWithGoogle: () async {
+                        await widget.settingsController.update(s.copyWith(
+                          hasCompletedOnboarding: true,
+                          cloudConsentGranted: true,
+                        ));
+                        await _handleAccountSwitch();
+                      },
+                    )
+                  : HomeDashboardScreen(
+                      settingsController: widget.settingsController,
+                      authController: widget.authController,
+                      libraryController: widget.libraryController,
+                      syncController: widget.syncController,
+                      backupService: widget.backupService,
+                      audioController: widget.audioController,
+                      onAccountChanged: _handleAccountSwitch,
+                    ),
+        );
+      },
+    );
+  }
+}

@@ -1,0 +1,940 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
+import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
+import '../../core/models/models.dart';
+import '../math_ocr/latex_math_view.dart';
+import 'paper_painter.dart';
+import 'shape_recognizer.dart';
+import 'stroke_engine.dart';
+import 'stroke_painter.dart';
+
+enum CanvasTool {
+  pen,
+  strokeEraser,
+  partialEraser,
+  lasso,
+  shape,
+  textBox,
+  stickyNote,
+  pan,
+}
+
+/// Interactive S Pen optimized handwriting & annotation canvas.
+///
+/// Separates committed strokes into a cached [RepaintBoundary] while keeping
+/// the active stroke in its own lightweight repaint layer for low latency.
+class HandwritingCanvasWidget extends StatefulWidget {
+  const HandwritingCanvasWidget({
+    super.key,
+    required this.width,
+    required this.height,
+    required this.paperType,
+    required this.paperColor,
+    required this.strokes,
+    required this.elements,
+    required this.activeTool,
+    required this.penType,
+    required this.penColor,
+    required this.penThickness,
+    required this.penOpacity,
+    required this.pressureResponse,
+    required this.smoothing,
+    required this.palmRejectionStylusOnly,
+    required this.autoShapeHoldEnabled,
+    required this.selectedShapeType,
+    required this.lineStyle,
+    this.shapeFillColor,
+    this.templateId,
+    this.accentColor = const Color(0xFF4E68F5),
+    this.backgroundWidget,
+    this.showRuler = false,
+    this.snapToGrid = false,
+    required this.onChanged,
+    this.onConvertSelectionToText,
+    this.onConvertSelectionToMath,
+    this.onOpenInternalLink,
+    this.onEditElement,
+  });
+
+  final double width;
+  final double height;
+  final PaperType paperType;
+  final Color paperColor;
+  final List<StrokeModel> strokes;
+  final List<PageElementModel> elements;
+  final CanvasTool activeTool;
+  final PenType penType;
+  final Color penColor;
+  final double penThickness;
+  final double penOpacity;
+  final double pressureResponse;
+  final double smoothing;
+  final bool palmRejectionStylusOnly;
+  final bool autoShapeHoldEnabled;
+  final ShapeType selectedShapeType;
+  final StrokeLineStyle lineStyle;
+  final Color? shapeFillColor;
+  final String? templateId;
+  final Color accentColor;
+  final Widget? backgroundWidget;
+  final bool showRuler;
+  final bool snapToGrid;
+  final void Function(List<StrokeModel> strokes, List<PageElementModel> elements)
+      onChanged;
+  final void Function(List<StrokeModel> selectedStrokes)?
+      onConvertSelectionToText;
+  final void Function(List<StrokeModel> selectedStrokes)?
+      onConvertSelectionToMath;
+  final void Function(String notebookId, int pageIndex)? onOpenInternalLink;
+  final void Function(PageElementModel element)? onEditElement;
+
+  @override
+  State<HandwritingCanvasWidget> createState() =>
+      HandwritingCanvasWidgetState();
+}
+
+class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
+  static const _uuid = Uuid();
+  final CanvasHistoryManager _history = CanvasHistoryManager();
+
+  late List<StrokeModel> _strokes;
+  late List<PageElementModel> _elements;
+  StrokeModel? _activeStroke;
+  int? _activePointerId;
+  bool _invertedEraserActive = false;
+
+  // Hold-to-snap timer
+  Timer? _holdTimer;
+  Offset? _lastMovePos;
+  Offset? _shapeStart;
+
+  // Lasso state & clipboard
+  List<Offset> _lassoPoints = [];
+  Set<String> _selectedStrokeIds = {};
+  Offset? _dragSelectionStart;
+  static List<StrokeModel> _clipboardStrokes = [];
+
+  // Interactive ruler state
+  Offset _rulerCenter = const Offset(390, 320);
+  double _rulerAngle = 0.0;
+
+  bool get canUndo => _history.canUndo;
+  bool get canRedo => _history.canRedo;
+  Set<String> get selectedStrokeIds => _selectedStrokeIds;
+
+  @override
+  void initState() {
+    super.initState();
+    _strokes = List<StrokeModel>.from(widget.strokes);
+    _elements = List<PageElementModel>.from(widget.elements);
+  }
+
+  @override
+  void didUpdateWidget(covariant HandwritingCanvasWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.strokes != widget.strokes) {
+      _strokes = List<StrokeModel>.from(widget.strokes);
+    }
+    if (oldWidget.elements != widget.elements) {
+      _elements = List<PageElementModel>.from(widget.elements);
+    }
+  }
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    super.dispose();
+  }
+
+  void undo() {
+    final prev = _history.undo(_strokes, _elements);
+    if (prev == null) return;
+    setState(() {
+      _strokes = prev.strokes;
+      _elements = prev.elements;
+      _selectedStrokeIds = {};
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  void redo() {
+    final next = _history.redo(_strokes, _elements);
+    if (next == null) return;
+    setState(() {
+      _strokes = next.strokes;
+      _elements = next.elements;
+      _selectedStrokeIds = {};
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  void clearSelection() {
+    setState(() {
+      _selectedStrokeIds = {};
+      _lassoPoints = [];
+    });
+  }
+
+  void pasteClipboard() {
+    if (_clipboardStrokes.isEmpty) return;
+    _history.record(_strokes, _elements);
+    final pasted = _clipboardStrokes
+        .map((s) => StrokeEngine.translateStroke(s, 28, 28)
+            .copyWith(id: _uuid.v4()))
+        .toList();
+    setState(() {
+      _strokes = [..._strokes, ...pasted];
+      _selectedStrokeIds = pasted.map((e) => e.id).toSet();
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  void _copySelected({bool cut = false}) {
+    final picked =
+        _strokes.where((s) => _selectedStrokeIds.contains(s.id)).toList();
+    if (picked.isEmpty) return;
+    _clipboardStrokes = picked;
+    if (cut) {
+      _deleteSelected();
+    }
+  }
+
+  void _duplicateSelected() {
+    final picked =
+        _strokes.where((s) => _selectedStrokeIds.contains(s.id)).toList();
+    if (picked.isEmpty) return;
+    _history.record(_strokes, _elements);
+    final copies = picked
+        .map((s) => StrokeEngine.translateStroke(s, 24, 24)
+            .copyWith(id: _uuid.v4()))
+        .toList();
+    setState(() {
+      _strokes = [..._strokes, ...copies];
+      _selectedStrokeIds = copies.map((e) => e.id).toSet();
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  void _deleteSelected() {
+    if (_selectedStrokeIds.isEmpty) return;
+    _history.record(_strokes, _elements);
+    setState(() {
+      _strokes =
+          _strokes.where((s) => !_selectedStrokeIds.contains(s.id)).toList();
+      _selectedStrokeIds = {};
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  void _transformSelected({double scale = 1.0, double angle = 0.0}) {
+    final bounds = _computeSelectionBounds();
+    if (bounds == null) return;
+    _history.record(_strokes, _elements);
+    setState(() {
+      _strokes = _strokes.map((s) {
+        if (!_selectedStrokeIds.contains(s.id)) return s;
+        return StrokeEngine.transformStroke(
+          s,
+          pivot: bounds.center,
+          scale: scale,
+          angleRadians: angle,
+        );
+      }).toList();
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  void _recolorSelected(Color color) {
+    if (_selectedStrokeIds.isEmpty) return;
+    _history.record(_strokes, _elements);
+    setState(() {
+      _strokes = _strokes.map((s) {
+        if (!_selectedStrokeIds.contains(s.id)) return s;
+        return s.copyWith(colorValue: color.toARGB32());
+      }).toList();
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  Rect? _computeSelectionBounds() {
+    if (_selectedStrokeIds.isEmpty) return null;
+    Rect? union;
+    for (final s in _strokes) {
+      if (_selectedStrokeIds.contains(s.id)) {
+        union = union == null ? s.bounds : union.expandToInclude(s.bounds);
+      }
+    }
+    return union;
+  }
+
+  bool _isAllowedInput(PointerEvent event) {
+    if (event.kind == PointerDeviceKind.stylus ||
+        event.kind == PointerDeviceKind.invertedStylus ||
+        event.kind == PointerDeviceKind.mouse) {
+      return true;
+    }
+    // Palm rejection: ignore touch drawing when stylus-only mode is enabled.
+    return !widget.palmRejectionStylusOnly;
+  }
+
+  double _normalizePressure(PointerEvent event) {
+    if (event.pressureMax <= event.pressureMin) return 0.55;
+    final norm =
+        (event.pressure - event.pressureMin) / (event.pressureMax - event.pressureMin);
+    if (norm <= 0.01) return 0.55;
+    return norm.clamp(0.05, 1.0);
+  }
+
+  Offset _applySnapping(Offset raw) {
+    var pt = raw;
+    if (widget.showRuler) {
+      pt = StrokeEngine.snapToRuler(
+        pt,
+        rulerCenter: _rulerCenter,
+        angleRadians: _rulerAngle,
+      );
+    }
+    if (widget.snapToGrid) {
+      const grid = 24.0;
+      pt = Offset(
+        (pt.dx / grid).round() * grid,
+        (pt.dy / grid).round() * grid,
+      );
+    }
+    return pt;
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (widget.activeTool == CanvasTool.pan) return;
+    if (!_isAllowedInput(event)) return;
+    if (_activePointerId != null) return;
+
+    _activePointerId = event.pointer;
+    final pos = event.localPosition;
+    _invertedEraserActive = event.kind == PointerDeviceKind.invertedStylus;
+
+    if (_invertedEraserActive ||
+        widget.activeTool == CanvasTool.strokeEraser ||
+        widget.activeTool == CanvasTool.partialEraser) {
+      _history.record(_strokes, _elements);
+      _applyEraserAt(pos);
+      return;
+    }
+
+    if (widget.activeTool == CanvasTool.lasso) {
+      final selBounds = _computeSelectionBounds();
+      if (selBounds != null && selBounds.inflate(12).contains(pos)) {
+        _history.record(_strokes, _elements);
+        _dragSelectionStart = pos;
+      } else {
+        setState(() {
+          _selectedStrokeIds = {};
+          _lassoPoints = [pos];
+        });
+      }
+      return;
+    }
+
+    if (widget.activeTool == CanvasTool.textBox ||
+        widget.activeTool == CanvasTool.stickyNote) {
+      _history.record(_strokes, _elements);
+      final isSticky = widget.activeTool == CanvasTool.stickyNote;
+      final el = PageElementModel(
+        id: _uuid.v4(),
+        type: isSticky ? PageElementType.stickyNote : PageElementType.textBox,
+        x: pos.dx.clamp(12, math.max(12, widget.width - 230)),
+        y: pos.dy.clamp(12, math.max(12, widget.height - 130)),
+        width: isSticky ? 200 : 250,
+        height: isSticky ? 160 : 96,
+        text: isSticky ? 'Sticky Note' : 'Tap to edit text...',
+        backgroundColorValue: isSticky ? 0xFFFFF3B0 : 0x00000000,
+        colorValue: 0xFF141721,
+      );
+      setState(() {
+        _elements = [..._elements, el];
+      });
+      widget.onChanged(_strokes, _elements);
+      widget.onEditElement?.call(el);
+      _activePointerId = null;
+      return;
+    }
+
+    if (widget.activeTool == CanvasTool.shape) {
+      _shapeStart = _applySnapping(pos);
+      final template = _createEmptyStroke();
+      setState(() {
+        _activeStroke = ShapeRecognizer.createShape(
+          template,
+          widget.selectedShapeType == ShapeType.none
+              ? ShapeType.rectangle
+              : widget.selectedShapeType,
+          _shapeStart!,
+          _shapeStart!,
+        );
+      });
+      return;
+    }
+
+    // Pen tool
+    final snapped = _applySnapping(pos);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final stroke = _createEmptyStroke(
+      initialPoints: [
+        StrokePoint(
+          x: snapped.dx,
+          y: snapped.dy,
+          pressure: _normalizePressure(event),
+          tilt: event.tilt,
+          orientation: event.orientation,
+          timestampMs: nowMs,
+        ),
+      ],
+    );
+    _lastMovePos = snapped;
+    setState(() {
+      _activeStroke = stroke;
+    });
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _activePointerId) return;
+    final pos = event.localPosition;
+
+    if (_invertedEraserActive ||
+        widget.activeTool == CanvasTool.strokeEraser ||
+        widget.activeTool == CanvasTool.partialEraser) {
+      _applyEraserAt(pos);
+      return;
+    }
+
+    if (widget.activeTool == CanvasTool.lasso) {
+      if (_dragSelectionStart != null) {
+        final delta = pos - _dragSelectionStart!;
+        _dragSelectionStart = pos;
+        setState(() {
+          _strokes = _strokes.map((s) {
+            if (!_selectedStrokeIds.contains(s.id)) return s;
+            return StrokeEngine.translateStroke(s, delta.dx, delta.dy);
+          }).toList();
+        });
+      } else {
+        setState(() {
+          _lassoPoints = [..._lassoPoints, pos];
+        });
+      }
+      return;
+    }
+
+    if (widget.activeTool == CanvasTool.shape && _shapeStart != null && _activeStroke != null) {
+      final snapped = _applySnapping(pos);
+      setState(() {
+        _activeStroke = ShapeRecognizer.createShape(
+          _activeStroke!,
+          widget.selectedShapeType == ShapeType.none
+              ? ShapeType.rectangle
+              : widget.selectedShapeType,
+          _shapeStart!,
+          snapped,
+        );
+      });
+      return;
+    }
+
+    if (_activeStroke != null) {
+      final snapped = _applySnapping(pos);
+      final pts = _activeStroke!.points;
+      if (pts.isNotEmpty && (pts.last.offset - snapped).distance < 1.2) {
+        return;
+      }
+      final updatedPts = [
+        ...pts,
+        StrokePoint(
+          x: snapped.dx,
+          y: snapped.dy,
+          pressure: _normalizePressure(event),
+          tilt: event.tilt,
+          orientation: event.orientation,
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ];
+      setState(() {
+        _activeStroke = _activeStroke!.copyWith(points: updatedPts);
+      });
+
+      // Hold-to-snap shape detection when stylus pauses for 480ms at stroke end
+      if (widget.autoShapeHoldEnabled) {
+        if (_lastMovePos == null || (snapped - _lastMovePos!).distance > 4.5) {
+          _lastMovePos = snapped;
+          _holdTimer?.cancel();
+          _holdTimer = Timer(const Duration(milliseconds: 480), _trySnapActiveStroke);
+        }
+      }
+    }
+  }
+
+  void _trySnapActiveStroke() {
+    if (_activeStroke == null || _activeStroke!.shapeType != ShapeType.none) {
+      return;
+    }
+    final recognized = ShapeRecognizer.recognize(_activeStroke!);
+    if (recognized != null && mounted) {
+      setState(() {
+        _activeStroke = recognized;
+      });
+    }
+  }
+
+  void _onPointerUp(PointerEvent event) {
+    if (event.pointer != _activePointerId) return;
+    _holdTimer?.cancel();
+    _activePointerId = null;
+
+    if (_invertedEraserActive ||
+        widget.activeTool == CanvasTool.strokeEraser ||
+        widget.activeTool == CanvasTool.partialEraser) {
+      _invertedEraserActive = false;
+      widget.onChanged(_strokes, _elements);
+      return;
+    }
+
+    if (widget.activeTool == CanvasTool.lasso) {
+      if (_dragSelectionStart != null) {
+        _dragSelectionStart = null;
+        widget.onChanged(_strokes, _elements);
+      } else {
+        final selected =
+            StrokeEngine.selectStrokesInLasso(_strokes, _lassoPoints);
+        setState(() {
+          _selectedStrokeIds = selected;
+          _lassoPoints = [];
+        });
+      }
+      return;
+    }
+
+    if (_activeStroke != null) {
+      _history.record(_strokes, _elements);
+      var finalized = _activeStroke!;
+      if (finalized.shapeType == ShapeType.none) {
+        finalized = finalized.copyWith(
+          points: StrokeEngine.smoothPoints(finalized.points, widget.smoothing),
+        );
+      }
+      setState(() {
+        _strokes = [..._strokes, finalized];
+        _activeStroke = null;
+        _shapeStart = null;
+      });
+      widget.onChanged(_strokes, _elements);
+    }
+  }
+
+  void _applyEraserAt(Offset pos) {
+    final radius = math.max(12.0, widget.penThickness * 2.5);
+    if (widget.activeTool == CanvasTool.partialEraser) {
+      final next = <StrokeModel>[];
+      bool changed = false;
+      for (final s in _strokes) {
+        final split = StrokeEngine.partialEraseStroke(s, pos, radius);
+        if (split.length != 1 || split.first.id != s.id) {
+          changed = true;
+        }
+        next.addAll(split);
+      }
+      if (changed) {
+        setState(() => _strokes = next);
+      }
+    } else {
+      final next = _strokes
+          .where((s) => !StrokeEngine.strokeIntersectsPoint(s, pos, radius))
+          .toList();
+      if (next.length != _strokes.length) {
+        setState(() => _strokes = next);
+      }
+    }
+  }
+
+  StrokeModel _createEmptyStroke({List<StrokePoint> initialPoints = const []}) {
+    return StrokeModel(
+      id: _uuid.v4(),
+      penType: widget.penType,
+      colorValue: widget.penColor.toARGB32(),
+      width: widget.penThickness,
+      opacity: widget.penType == PenType.highlighter
+          ? math.min(0.45, widget.penOpacity)
+          : widget.penOpacity,
+      pressureResponse: widget.pressureResponse,
+      smoothing: widget.smoothing,
+      lineStyle: widget.lineStyle,
+      fillColorValue: widget.shapeFillColor?.toARGB32(),
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      points: initialPoints,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selBounds = _computeSelectionBounds();
+    return SizedBox(
+      width: widget.width,
+      height: widget.height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // 1. Paper / Template / PDF Background
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: PaperBackgroundPainter(
+                  paperType: widget.paperType,
+                  paperColor: widget.paperColor,
+                  templateId: widget.templateId,
+                  accentColor: widget.accentColor,
+                ),
+                child: widget.backgroundWidget,
+              ),
+            ),
+          ),
+
+          // 2. Interactive Page Elements (Rich Text, Sticky Notes, Images, Equations, Links)
+          for (final el in _elements) _buildElementWidget(el),
+
+          // 3. Committed Vector Strokes (cached RepaintBoundary)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: StrokeLayerPainter(
+                    strokes: _strokes,
+                    selectedStrokeIds: _selectedStrokeIds,
+                    selectionBounds: selBounds,
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // 4. Active Stroke + Pointer Listener (ultra-low latency layer)
+          Positioned.fill(
+            child: Listener(
+              behavior: widget.activeTool == CanvasTool.pan
+                  ? HitTestBehavior.translucent
+                  : HitTestBehavior.opaque,
+              onPointerDown: _onPointerDown,
+              onPointerMove: _onPointerMove,
+              onPointerUp: _onPointerUp,
+              onPointerCancel: _onPointerUp,
+              child: CustomPaint(
+                painter: StrokeLayerPainter(
+                  strokes: const [],
+                  activeStroke: _activeStroke,
+                  lassoPolygon: _lassoPoints,
+                ),
+              ),
+            ),
+          ),
+
+          // 5. Draggable & Rotatable On-Canvas Ruler
+          if (widget.showRuler) _buildRulerOverlay(),
+
+          // 6. Floating Lasso Action Bar
+          if (selBounds != null && _selectedStrokeIds.isNotEmpty)
+            Positioned(
+              left: selBounds.left.clamp(8, math.max(8, widget.width - 360)),
+              top: (selBounds.top - 54).clamp(8, math.max(8, widget.height - 56)),
+              child: _buildLassoActionBar(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildElementWidget(PageElementModel el) {
+    final canInteract = widget.activeTool == CanvasTool.pan ||
+        widget.activeTool == CanvasTool.textBox ||
+        widget.activeTool == CanvasTool.stickyNote;
+
+    return Positioned(
+      left: el.x,
+      top: el.y,
+      child: IgnorePointer(
+        ignoring: !canInteract,
+        child: GestureDetector(
+          onPanUpdate: (details) {
+            setState(() {
+              _elements = _elements.map((item) {
+                if (item.id != el.id) return item;
+                return item.copyWith(
+                  x: (item.x + details.delta.dx).clamp(0, widget.width - 40),
+                  y: (item.y + details.delta.dy).clamp(0, widget.height - 40),
+                );
+              }).toList();
+            });
+          },
+          onPanEnd: (_) => widget.onChanged(_strokes, _elements),
+          onTap: () {
+            if (el.type == PageElementType.internalLink &&
+                el.targetNotebookId != null) {
+              widget.onOpenInternalLink?.call(
+                el.targetNotebookId!,
+                el.targetPageIndex ?? 0,
+              );
+            } else {
+              widget.onEditElement?.call(el);
+            }
+          },
+          child: Transform.rotate(
+            angle: el.rotation,
+            child: Container(
+              width: el.width,
+              constraints: BoxConstraints(minHeight: el.height),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: el.backgroundColorValue != 0
+                    ? Color(el.backgroundColorValue)
+                    : (el.type == PageElementType.equation
+                        ? Colors.white.withValues(alpha: 0.92)
+                        : Colors.transparent),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: el.type == PageElementType.stickyNote
+                      ? Colors.amber.shade700.withValues(alpha: 0.45)
+                      : Colors.indigo.withValues(alpha: 0.28),
+                ),
+                boxShadow: el.type == PageElementType.stickyNote
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.12),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: _buildElementBody(el),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildElementBody(PageElementModel el) {
+    switch (el.type) {
+      case PageElementType.image:
+        if (el.imagePath != null && File(el.imagePath!).existsSync()) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.file(File(el.imagePath!), fit: BoxFit.contain),
+          );
+        }
+        return const Center(child: Icon(Icons.broken_image_outlined, size: 32));
+      case PageElementType.equation:
+        return Center(
+          child: LatexMathView(
+            latex: el.latex ?? el.text,
+            fontSize: el.fontSize + 4,
+            color: Color(el.colorValue),
+          ),
+        );
+      case PageElementType.checklist:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (int i = 0; i < el.checklistItems.length; i++)
+              InkWell(
+                onTap: () {
+                  final nextItems = List<ChecklistItem>.from(el.checklistItems);
+                  nextItems[i] = nextItems[i].copyWith(
+                    checked: !nextItems[i].checked,
+                  );
+                  setState(() {
+                    _elements = _elements
+                        .map((item) => item.id == el.id
+                            ? item.copyWith(checklistItems: nextItems)
+                            : item)
+                        .toList();
+                  });
+                  widget.onChanged(_strokes, _elements);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      Icon(
+                        el.checklistItems[i].checked
+                            ? Icons.check_box
+                            : Icons.check_box_outline_blank,
+                        size: 18,
+                        color: widget.accentColor,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          el.checklistItems[i].text,
+                          style: TextStyle(
+                            fontSize: el.fontSize,
+                            decoration: el.checklistItems[i].checked
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      case PageElementType.internalLink:
+      case PageElementType.hyperlink:
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              el.type == PageElementType.internalLink
+                  ? Icons.link_rounded
+                  : Icons.open_in_new_rounded,
+              size: 16,
+              color: widget.accentColor,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                el.text.isEmpty ? (el.url ?? 'Link') : el.text,
+                style: TextStyle(
+                  color: widget.accentColor,
+                  fontSize: el.fontSize,
+                  decoration: TextDecoration.underline,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        );
+      case PageElementType.textBox:
+      case PageElementType.stickyNote:
+        return Text(
+          el.text,
+          style: TextStyle(
+            fontSize: el.fontSize,
+            color: Color(el.colorValue),
+            fontWeight: el.isBold ? FontWeight.bold : FontWeight.normal,
+            fontStyle: el.isItalic ? FontStyle.italic : FontStyle.normal,
+            decoration:
+                el.isUnderline ? TextDecoration.underline : TextDecoration.none,
+          ),
+        );
+    }
+  }
+
+  Widget _buildRulerOverlay() {
+    final degrees = (_rulerAngle * 180 / math.pi) % 360;
+    return Positioned(
+      left: _rulerCenter.dx - 220,
+      top: _rulerCenter.dy - 24,
+      child: GestureDetector(
+        onPanUpdate: (d) {
+          setState(() {
+            _rulerCenter += d.delta;
+          });
+        },
+        child: Transform.rotate(
+          angle: _rulerAngle,
+          child: Container(
+            width: 440,
+            height: 48,
+            decoration: BoxDecoration(
+              color: const Color(0xFF151A30).withValues(alpha: 0.86),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE2A44D), width: 1.5),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                IconButton(
+                  tooltip: 'Rotate -15°',
+                  icon: const Icon(Icons.rotate_left, color: Colors.white, size: 18),
+                  onPressed: () =>
+                      setState(() => _rulerAngle -= math.pi / 12),
+                ),
+                Text(
+                  'RULER  ${degrees.toStringAsFixed(0)}°  •  Drag to move',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Rotate +15°',
+                  icon: const Icon(Icons.rotate_right, color: Colors.white, size: 18),
+                  onPressed: () =>
+                      setState(() => _rulerAngle += math.pi / 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLassoActionBar() {
+    final selectedStrokes =
+        _strokes.where((s) => _selectedStrokeIds.contains(s.id)).toList();
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(14),
+      color: const Color(0xFF151A30),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _lassoBtn(Icons.copy_rounded, 'Copy', () => _copySelected()),
+            _lassoBtn(Icons.content_cut_rounded, 'Cut',
+                () => _copySelected(cut: true)),
+            _lassoBtn(Icons.control_point_duplicate, 'Duplicate',
+                _duplicateSelected),
+            _lassoBtn(Icons.zoom_in_rounded, 'Scale Up',
+                () => _transformSelected(scale: 1.15)),
+            _lassoBtn(Icons.zoom_out_rounded, 'Scale Down',
+                () => _transformSelected(scale: 0.87)),
+            _lassoBtn(Icons.rotate_right_rounded, 'Rotate 15°',
+                () => _transformSelected(angle: math.pi / 12)),
+            _lassoBtn(Icons.palette_outlined, 'Recolor Indigo',
+                () => _recolorSelected(widget.accentColor)),
+            if (widget.onConvertSelectionToText != null)
+              _lassoBtn(Icons.text_fields_rounded, 'To Text',
+                  () => widget.onConvertSelectionToText!(selectedStrokes)),
+            if (widget.onConvertSelectionToMath != null)
+              _lassoBtn(Icons.functions_rounded, 'To Math',
+                  () => widget.onConvertSelectionToMath!(selectedStrokes)),
+            _lassoBtn(Icons.delete_outline, 'Delete', _deleteSelected,
+                color: Colors.redAccent),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _lassoBtn(
+    IconData icon,
+    String tooltip,
+    VoidCallback onTap, {
+    Color color = Colors.white,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, size: 18, color: color),
+      visualDensity: VisualDensity.compact,
+      onPressed: onTap,
+    );
+  }
+}
