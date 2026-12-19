@@ -120,9 +120,11 @@ class PdfDocumentService {
 
     for (final page in pages) {
       final pageFormat = PdfPageFormat(page.width, page.height);
-      final bgImageBytes = page.pdfPageIndex != null
-          ? rasterizedPdfPages?[page.pdfPageIndex!]
-          : null;
+      final pdfIdx = page.pdfPageIndex;
+      final bgImageBytes =
+          (pdfIdx != null && rasterizedPdfPages != null)
+              ? rasterizedPdfPages[pdfIdx]
+              : null;
       final bgImage =
           bgImageBytes != null ? pw.MemoryImage(bgImageBytes) : null;
 

@@ -351,7 +351,6 @@ class AppDatabase {
   }
 
   Future<void> softDeleteNotebook(String id, String ownerUid) async {
-    final db = await database;
     final existing = await getNotebookById(id, ownerUid);
     if (existing == null) return;
     final now = DateTime.now();
@@ -365,7 +364,6 @@ class AppDatabase {
   }
 
   Future<void> restoreNotebook(String id, String ownerUid) async {
-    final db = await database;
     final existing = await getNotebookById(id, ownerUid);
     if (existing == null) return;
     final now = DateTime.now();

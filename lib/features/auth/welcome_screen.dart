@@ -57,11 +57,11 @@ class WelcomeScreen extends StatelessWidget {
                               ),
                         ),
                         const SizedBox(height: 22),
-                        Wrap(
+                        const Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           alignment: WrapAlignment.center,
-                          children: const [
+                          children: [
                             Chip(label: Text('S Pen Optimized')),
                             Chip(label: Text('40+ Free Templates')),
                             Chip(label: Text('Offline First')),

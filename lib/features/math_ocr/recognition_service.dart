@@ -162,11 +162,11 @@ class HandwritingRecognitionService {
     out = out.replaceAll('Delta', r'\Delta');
     out = out.replaceAllMapped(
       RegExp(r'sqrt\(([^)]+)\)'),
-      (m) => r'\sqrt{' + m.group(1)! + '}',
+      (m) => '\\sqrt{${m.group(1)!}}',
     );
     out = out.replaceAllMapped(
       RegExp(r'(\b[a-zA-Z0-9]+)\s*/\s*([a-zA-Z0-9]+\b)'),
-      (m) => r'\frac{' + m.group(1)! + '}{' + m.group(2)! + '}',
+      (m) => '\\frac{${m.group(1)!}}{${m.group(2)!}}',
     );
     return out;
   }
