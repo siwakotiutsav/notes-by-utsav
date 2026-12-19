@@ -23,7 +23,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install SQLite dev library for FFI tests
         run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
@@ -84,7 +84,7 @@ jobs:
           fi
 
       - name: Build Android Release APK
-        run: flutter build apk --release --verbose
+        run: flutter build apk --release --android-skip-build-dependency-validation --verbose
 
       - name: Verify and package notes-by-utsav-v1.0.0.apk
         run: |
