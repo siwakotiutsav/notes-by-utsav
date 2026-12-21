@@ -186,7 +186,10 @@ void main() {
 
     // 3. Offline editing never blocks or deletes local notes; reconnect syncs
     driveCloud.simulateOffline = true;
-    await libA.updateNotebook(nb.copyWith(title: 'Relativity Notes (Offline Edit)'));
+    await libA.refreshAll();
+    await libA.updateNotebook(
+      libA.notebooks.first.copyWith(title: 'Relativity Notes (Offline Edit)'),
+    );
     final offlineRes = await driveA.syncNow(ownerUid: 'local');
     expect(offlineRes.succeeded, isFalse);
     expect((await dbA.getNotebooks('local')).length, 1);

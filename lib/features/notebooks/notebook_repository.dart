@@ -213,9 +213,13 @@ class LibraryController extends ChangeNotifier {
   }
 
   Future<void> updateNotebook(NotebookModel updated) async {
+    final existing = await db.getNotebookById(updated.id, _ownerUid);
+    final baseVersion = existing != null && existing.version > updated.version
+        ? existing.version
+        : updated.version;
     await db.upsertNotebook(updated.copyWith(
       updatedAt: DateTime.now(),
-      version: updated.version + 1,
+      version: baseVersion + 1,
       syncStatus: SyncStatus.pending,
     ));
     await refreshAll();
@@ -305,9 +309,10 @@ class LibraryController extends ChangeNotifier {
       updatedAt: now,
       version: page.version + 1,
     ));
-    await db.upsertNotebook(nb.copyWith(
+    final latestNb = await db.getNotebookById(nb.id, _ownerUid) ?? nb;
+    await db.upsertNotebook(latestNb.copyWith(
       updatedAt: now,
-      version: nb.version + 1,
+      version: latestNb.version + 1,
       syncStatus: SyncStatus.pending,
     ));
   }
