@@ -739,10 +739,12 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       height: rect.height,
       child: GestureDetector(
         onPanUpdate: (d) {
-          final nextLeft =
-              (rect.left + d.delta.dx).clamp(0.0, math.max(0.0, widget.width - rect.width));
-          final nextTop =
-              (rect.top + d.delta.dy).clamp(0.0, math.max(0.0, widget.height - rect.height));
+          final nextLeft = (rect.left + d.delta.dx)
+              .clamp(0.0, math.max(0.0, widget.width - rect.width))
+              .toDouble();
+          final nextTop = (rect.top + d.delta.dy)
+              .clamp(0.0, math.max(0.0, widget.height - rect.height))
+              .toDouble();
           widget.onZoomLensChanged?.call(
             Rect.fromLTWH(nextLeft, nextTop, rect.width, rect.height),
           );

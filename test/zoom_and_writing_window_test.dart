@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show Rect, Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notes_by_utsav/core/database/app_database.dart';
 import 'package:notes_by_utsav/features/handwriting/zoom_viewport.dart';

@@ -104,10 +104,10 @@ class ZoomWritingRegionController {
   }
 
   void setRegion(Rect next) {
-    final w = next.width.clamp(140.0, pageSize.width);
-    final h = next.height.clamp(68.0, pageSize.height);
-    final l = next.left.clamp(0.0, math.max(0.0, pageSize.width - w));
-    final t = next.top.clamp(0.0, math.max(0.0, pageSize.height - h));
+    final w = next.width.clamp(140.0, pageSize.width).toDouble();
+    final h = next.height.clamp(68.0, pageSize.height).toDouble();
+    final l = next.left.clamp(0.0, math.max(0.0, pageSize.width - w)).toDouble();
+    final t = next.top.clamp(0.0, math.max(0.0, pageSize.height - h)).toDouble();
     region = Rect.fromLTWH(l, t, w, h);
   }
 }
