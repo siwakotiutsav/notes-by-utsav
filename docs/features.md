@@ -5,6 +5,10 @@
 | Tablet-First UI, Material 3, Light/Dark/System, 8 Accents | Implemented & CI Tested | Responsive sidebar + phone drawer + portrait/landscape |
 | Original Branding & Adaptive Android Icon | Implemented & Packaged | Vector adaptive icon (API 26+) + PNG mipmaps (API 24–25) |
 | S Pen Handwriting Engine (8 pens, pressure, tilt, palm rejection, unbuffered Android dispatch) | Implemented & Unit Tested | **Physical Samsung S Pen hardware was NOT tested** on this Windows build host; verified via unit tests & Android APK compilation. |
+| 25%–500% Multitouch Pinch-to-Zoom & Simultaneous S Pen / Finger Routing | Implemented & Unit Tested | Focal-point zoom math, double-tap zoom, fit-page reset, and touch-stroke cancellation unit-tested. |
+| GoodNotes-Style Zoom Writing Window (Draggable/Resizable Lens + Auto-Advance) | Implemented & Unit Tested | Coordinate mapping, right-margin auto-advance, and line wrap unit-tested. |
+| Continuous Vertical Scrolling & Horizontal Page Navigation | Implemented & Unit Tested | Virtualized `ListView.builder` + 150-page notebook persistence test verified. |
+| Secure GitHub Releases Auto-Updater (HTTPS, SHA-256, Native Android Signing Check & FileProvider Installer) | Implemented & Unit Tested | Semantic version compare, private-repo token handling, and SHA-256 verification unit-tested; native installer requires Android device runtime. |
 | Stroke & Partial Eraser, Lasso Transforms, Undo/Redo | Implemented & Unit Tested | Move, scale, rotate, duplicate, copy/cut/paste, recolor, delete |
 | Hold-to-Snap Shapes, Ruler, Grid Snap, Dashed/Dotted, Fills | Implemented & Unit Tested | Line, arrow, circle/ellipse, rectangle, triangle |
 | Notebook Management, Nested Folders, Trash, Page Reorder/Copy | Implemented & Unit Tested | Soft delete + restore + version snapshots |

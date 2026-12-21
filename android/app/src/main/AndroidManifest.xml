@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Optional biometric/device app lock -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Explicit user-approved in-app APK update installation via system package installer -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Optional hardware features so all tablets & phones remain eligible -->
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -24,6 +26,17 @@
         android:largeHeap="true"
         android:hardwareAccelerated="true"
         android:enableOnBackInvokedCallback="true">
+
+        <!-- Scoped FileProvider for launching verified APK updates via Android system installer -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"

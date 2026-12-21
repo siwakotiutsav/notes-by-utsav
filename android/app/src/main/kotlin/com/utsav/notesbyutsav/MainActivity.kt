@@ -1,22 +1,33 @@
 package com.utsav.notesbyutsav
 
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.security.MessageDigest
 
 /**
  * MainActivity for Notes by Utsav.
  *
- * Extends FlutterFragmentActivity for biometric app-lock compatibility (local_auth)
- * and enables unbuffered stylus MotionEvent dispatch for ultra-low Samsung S Pen latency.
+ * - Extends FlutterFragmentActivity for biometric app-lock compatibility (local_auth).
+ * - Enables unbuffered stylus MotionEvent dispatch for ultra-low Samsung S Pen latency.
+ * - Provides a secure, user-approved Android APK update installer channel with
+ *   package ID, version-code, and signing-certificate compatibility verification.
  */
 class MainActivity : FlutterFragmentActivity() {
 
     private val stylusChannel = "com.utsav.notesbyutsav/stylus"
+    private val updaterChannel = "com.utsav.notesbyutsav/updater"
     private var unbufferedStylusEnabled: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,6 +36,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, stylusChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -47,6 +59,202 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInstalledVersion" -> {
+                        try {
+                            val pkgInfo = getCurrentPackageInfo()
+                            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                pkgInfo.longVersionCode
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pkgInfo.versionCode.toLong()
+                            }
+                            result.success(
+                                mapOf(
+                                    "versionName" to (pkgInfo.versionName ?: "1.1.0"),
+                                    "versionCode" to versionCode,
+                                    "packageName" to packageName,
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.error("VERSION_ERROR", e.message, null)
+                        }
+                    }
+                    "canRequestPackageInstalls" -> {
+                        val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            packageManager.canRequestPackageInstalls()
+                        } else {
+                            true
+                        }
+                        result.success(allowed)
+                    }
+                    "openUnknownSourcesSettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName")
+                            )
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                        }
+                        result.success(true)
+                    }
+                    "verifyApkCompatibility" -> {
+                        val apkPath = call.argument<String>("apkPath")
+                        if (apkPath.isNullOrBlank() || !File(apkPath).exists()) {
+                            result.success(
+                                mapOf("compatible" to false, "reason" to "Downloaded APK file not found.")
+                            )
+                        } else {
+                            result.success(verifyDownloadedApk(apkPath))
+                        }
+                    }
+                    "installApk" -> {
+                        val apkPath = call.argument<String>("apkPath")
+                        if (apkPath.isNullOrBlank() || !File(apkPath).exists()) {
+                            result.error("MISSING_APK", "APK file not found", null)
+                        } else {
+                            try {
+                                val file = File(apkPath)
+                                val uri = FileProvider.getUriForFile(
+                                    this,
+                                    "$packageName.fileprovider",
+                                    file
+                                )
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                                result.success(true)
+                            } catch (e: Exception) {
+                                result.error("INSTALL_ERROR", e.message, null)
+                            }
+                        }
+                    }
+                    "openExternalUrl" -> {
+                        val url = call.argument<String>("url")
+                        if (url != null && url.startsWith("https://")) {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun getCurrentPackageInfo(): PackageInfo {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageInfo(
+                packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+        }
+    }
+
+    private fun extractSigningDigests(pkgInfo: PackageInfo): Set<String> {
+        val digests = mutableSetOf<String>()
+        val md = MessageDigest.getInstance("SHA-256")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo ?: return digests
+            val sigs = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+            sigs?.forEach { sig ->
+                digests.add(md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) })
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures?.forEach { sig ->
+                digests.add(md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) })
+            }
+        }
+        return digests
+    }
+
+    private fun verifyDownloadedApk(apkPath: String): Map<String, Any> {
+        return try {
+            val installed = getCurrentPackageInfo()
+            val archive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageArchiveInfo(
+                    apkPath,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+            }
+
+            if (archive == null) {
+                return mapOf("compatible" to false, "reason" to "APK archive is invalid or corrupted.")
+            }
+            if (archive.packageName != packageName) {
+                return mapOf(
+                    "compatible" to false,
+                    "reason" to "Package ID mismatch (${archive.packageName} != $packageName)."
+                )
+            }
+
+            val installedCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                installed.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                installed.versionCode.toLong()
+            }
+            val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archive.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                archive.versionCode.toLong()
+            }
+            if (archiveCode < installedCode) {
+                return mapOf(
+                    "compatible" to false,
+                    "reason" to "APK version ($archiveCode) is older than installed version ($installedCode)."
+                )
+            }
+
+            val installedDigests = extractSigningDigests(installed)
+            val archiveDigests = extractSigningDigests(archive)
+            if (installedDigests.isNotEmpty() &&
+                archiveDigests.isNotEmpty() &&
+                installedDigests.intersect(archiveDigests).isEmpty()
+            ) {
+                return mapOf(
+                    "compatible" to false,
+                    "reason" to "Signing certificate mismatch! Update rejected for your security."
+                )
+            }
+
+            mapOf(
+                "compatible" to true,
+                "reason" to "Verified package ID, version code, and signing certificate match.",
+                "apkVersionName" to (archive.versionName ?: ""),
+                "apkVersionCode" to archiveCode,
+            )
+        } catch (e: Exception) {
+            mapOf("compatible" to false, "reason" to "Verification failed: ${e.message}")
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

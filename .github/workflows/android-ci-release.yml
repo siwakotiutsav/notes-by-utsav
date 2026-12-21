@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       create_release:
-        description: 'Publish GitHub Release with APK'
+        description: 'Publish GitHub Release with signed APK'
         required: false
         default: 'false'
 
@@ -24,6 +24,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+
+      - name: Extract app version from pubspec.yaml
+        id: meta
+        run: |
+          FULL_VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          APP_VERSION="${FULL_VER%%+*}"
+          BUILD_NUMBER="${FULL_VER##*+}"
+          TAG_NAME="v${APP_VERSION}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=notes-by-utsav-v${APP_VERSION}.apk" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=${APP_VERSION} (+${BUILD_NUMBER}), tag=${TAG_NAME}"
 
       - name: Install SQLite dev library for FFI tests
         run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
@@ -87,7 +103,9 @@ jobs:
       - name: Build Android Release APK
         run: flutter build apk --release
 
-      - name: Verify and package notes-by-utsav-v1.0.0.apk
+      - name: Verify and package versioned release APK
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
         run: |
           SRC="build/app/outputs/flutter-apk/app-release.apk"
           if [ ! -f "$SRC" ]; then
@@ -95,43 +113,36 @@ jobs:
             exit 1
           fi
           mkdir -p dist
-          cp "$SRC" dist/notes-by-utsav-v1.0.0.apk
-          (cd dist && sha256sum notes-by-utsav-v1.0.0.apk > notes-by-utsav-v1.0.0.apk.sha256)
+          cp "$SRC" "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           ls -lh dist/
-          cat dist/notes-by-utsav-v1.0.0.apk.sha256
+          cat "dist/${APK_NAME}.sha256"
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: notes-by-utsav-v1.0.0-apk
+          name: notes-by-utsav-v${{ steps.meta.outputs.app_version }}-apk
           path: |
-            dist/notes-by-utsav-v1.0.0.apk
-            dist/notes-by-utsav-v1.0.0.apk.sha256
+            dist/${{ steps.meta.outputs.apk_name }}
+            dist/${{ steps.meta.outputs.apk_name }}.sha256
           retention-days: 90
 
-      - name: Publish GitHub Release with APK
+      - name: Publish Versioned GitHub Release with APK
         if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.create_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
-          name: Notes by Utsav v1.0.0
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: Notes by Utsav ${{ steps.meta.outputs.tag_name }}
+          generate_release_notes: true
           body: |
-            ## Notes by Utsav v1.0.0 (Android Tablet Release)
+            ## Notes by Utsav ${{ steps.meta.outputs.tag_name }} (Android Tablet Release)
 
-            Installable release-signed Android APK for Samsung Galaxy tablets with S Pen support.
+            Release-signed Android APK (`com.utsav.notesbyutsav`, build `+${{ steps.meta.outputs.build_number }}`) for Samsung Galaxy tablets with S Pen support.
 
-            ### Included
-            - S Pen optimized vector handwriting engine (8 pen types, pressure, tilt, palm rejection, unbuffered Android MotionEvent dispatch)
-            - Hold-to-snap shapes, ruler, grid snapping, lasso transforms, stroke & partial erasers
-            - 40 built-in free templates + custom templates + custom PDF templates
-            - Flagship Weekly (Minimal / Detailed / Academic), Daily, Monthly, and Yearly Planners with S Pen overlay
-            - Multipage PDF reader, S Pen annotations, offline PDF text search, and annotated PDF export
-            - Infinite Whiteboard with sticky notes and visible/full PNG export
-            - Attached Audio Notes with timestamp markers
-            - Local-first SQLite database with `.nbu` verified backup/restore & Firebase Firestore/Storage cross-device sync
-
-            ### Installation
-            Download `notes-by-utsav-v1.0.0.apk` on your Samsung tablet and follow `docs/android-installation.md`.
+            ### Installation & In-App Updates
+            - Existing users can update in-place via **Settings → App Updates** (or by installing `${{ steps.meta.outputs.apk_name }}` directly over the previous version).
+            - Signed with the persistent release certificate so all local notebooks, handwriting strokes, backups, and settings are preserved automatically.
+            - See `docs/android-installation.md` and `docs/updates-and-releases.md` for details.
           files: |
-            dist/notes-by-utsav-v1.0.0.apk
-            dist/notes-by-utsav-v1.0.0.apk.sha256
+            dist/${{ steps.meta.outputs.apk_name }}
+            dist/${{ steps.meta.outputs.apk_name }}.sha256

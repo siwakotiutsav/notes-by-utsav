@@ -2,6 +2,17 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [1.1.0] - 2026-12-20
+
+### Added
+- **Professional Multitouch Pinch-to-Zoom (`ZoomablePageViewport`)**: Smooth 25%–500% focal-point pinch zooming centered around fingers, two-finger panning while writing tools remain active, double-tap animated zoom (finger-only), 1-tap Fit-Page reset pill, and instant accidental-touch-stroke cancellation during zoom gestures.
+- **GoodNotes-Style Zoom Writing Window (`ZoomWritingWindow`)**: Draggable & resizable target lens box on the page, resizable magnified writing dock, sub-pixel vector coordinate transfer with S Pen pressure/tilt/eraser, horizontal stepping, carriage return, and automatic right-margin auto-advance with line wrap.
+- **Redesigned GoodNotes-Inspired Note Editor**: Streamlined distraction-free top toolbar with Pen/Pencil/Highlighter/Eraser/Lasso/Shapes/Text/Image/Ruler tools, 3 instant thickness dots, quick color swatches, favorite pens bar, animated show/hide toolbar toggle, and 1-tap page template switcher.
+- **Continuous Vertical & Horizontal Page Modes**: Virtualized `ListView.builder` continuous vertical scrolling (tested with 150+ pages) and optional horizontal `PageView` swiping alongside single-page zoomable mode.
+- **60 FPS Active-Stroke Performance**: Decoupled active stylus rendering onto `ValueNotifier` so stylus pointer-move frames never rebuild the widget tree, plus memory-bounded LRU PDF page raster caching.
+- **Secure GitHub Releases Auto-Updater**: Automatic launch check & Settings updater with release notes dialog, HTTPS progress download, SHA-256 verification, native Android `PackageManager` signing-certificate compatibility check, and scoped `FileProvider` system APK installer flow.
+- **Dynamic Versioned GitHub Actions Releases**: Workflow automatically derives app version & APK filename from `pubspec.yaml` for every `v*` tag release.
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

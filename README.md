@@ -30,6 +30,7 @@ Zero subscriptions. Zero advertisements. Zero artificial limits. Full ownership 
 - [Development Setup & Windows ARM64 Notes](docs/setup.md)
 - [Firebase & Google Sign-In Configuration](docs/firebase-setup.md)
 - [Installing APK on Samsung Galaxy Tablets](docs/android-installation.md)
+- [Auto-Updates & Versioned Releases](docs/updates-and-releases.md)
 - [Backup & Restore Format (`.nbu`)](docs/backup-and-restore.md)
 - [Features & Verification Status](docs/features.md)
 - [License Decision](docs/license-decision.md)

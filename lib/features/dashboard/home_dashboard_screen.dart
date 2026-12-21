@@ -18,6 +18,8 @@ import '../planners/planner_suite_view.dart';
 import '../settings/settings_view.dart';
 import '../sync/cloud_sync_service.dart';
 import '../templates/template_gallery_view.dart';
+import '../updates/github_update_service.dart';
+import '../updates/update_dialog.dart';
 import '../whiteboard/whiteboard_screen.dart';
 
 enum DashboardSection {
@@ -76,12 +78,35 @@ class HomeDashboardScreen extends StatefulWidget {
 }
 
 class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
+  final GitHubUpdateService _updateService = GitHubUpdateService();
   DashboardSection _section = DashboardSection.myNotebooks;
   bool _gridView = true;
   SortMode _sortMode = SortMode.updatedDesc;
   String? _activeFolderId;
   String _searchQuery = '';
   List<Map<String, dynamic>> _searchResults = [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdatesOnLaunch());
+  }
+
+  Future<void> _checkForUpdatesOnLaunch() async {
+    final autoEnabled = await _updateService.isAutoCheckEnabled();
+    if (!autoEnabled || !mounted) return;
+    final result = await _updateService.checkForUpdates();
+    if (!mounted || !result.hasUpdate || result.latestRelease == null) return;
+    final dismissedTag = await _updateService.getDismissedReleaseTag();
+    if (dismissedTag == result.latestRelease!.tagName) return;
+    if (!mounted) return;
+    await UpdateAvailableDialog.show(
+      context,
+      updateService: _updateService,
+      currentVersion: result.currentVersion,
+      release: result.latestRelease!,
+    );
+  }
 
   Future<void> _runSearch(String query) async {
     setState(() => _searchQuery = query);

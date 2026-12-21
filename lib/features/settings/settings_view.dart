@@ -14,6 +14,8 @@ import '../auth/auth_service.dart';
 import '../backup/backup_service.dart';
 import '../notebooks/notebook_repository.dart';
 import '../sync/cloud_sync_service.dart';
+import '../updates/github_update_service.dart';
+import '../updates/update_dialog.dart';
 
 /// Complete Settings & Privacy Control Center covering Account, Appearance,
 /// S Pen Writing, Cloud Sync, Backup/Restore, Storage, Security, Optional AI, and About.
@@ -40,14 +42,113 @@ class SettingsView extends StatefulWidget {
 }
 
 class _SettingsViewState extends State<SettingsView> {
+  final GitHubUpdateService _updateService = GitHubUpdateService();
   int _localStorageBytes = 0;
   bool _calculatingStorage = true;
   bool _backupBusy = false;
+  bool _checkingUpdates = false;
+  bool _autoCheckUpdates = true;
+  String _updateStatusText = 'Ready to check GitHub Releases';
+  bool _hasGitHubToken = false;
 
   @override
   void initState() {
     super.initState();
     _calculateStorage();
+    _loadUpdatePrefs();
+  }
+
+  Future<void> _loadUpdatePrefs() async {
+    final auto = await _updateService.isAutoCheckEnabled();
+    final token = await _updateService.getStoredGitHubToken();
+    if (mounted) {
+      setState(() {
+        _autoCheckUpdates = auto;
+        _hasGitHubToken = token.isNotEmpty;
+      });
+    }
+  }
+
+  Future<void> _checkUpdatesNow() async {
+    setState(() {
+      _checkingUpdates = true;
+      _updateStatusText = 'Checking GitHub Releases over HTTPS...';
+    });
+    final res = await _updateService.checkForUpdates();
+    if (!mounted) return;
+    setState(() {
+      _checkingUpdates = false;
+      _updateStatusText = res.statusMessage;
+    });
+    if (res.hasUpdate && res.latestRelease != null) {
+      await UpdateAvailableDialog.show(
+        context,
+        updateService: _updateService,
+        currentVersion: res.currentVersion,
+        release: res.latestRelease!,
+      );
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(res.statusMessage)));
+    }
+  }
+
+  Future<void> _configureGitHubTokenDialog() async {
+    final current = await _updateService.getStoredGitHubToken();
+    if (!mounted) return;
+    final ctrl = TextEditingController(text: current);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('GitHub Read-Only Token (Private Repo)'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Because notes-by-utsav is a private GitHub repository, optional automatic '
+                'update checks require a personal fine-grained token with ONLY '
+                '"Contents: Read-only" permission. The token is stored locally on your tablet '
+                'and never committed to the APK.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'GitHub Fine-Grained Token (optional)',
+                  hintText: 'github_pat_...',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              ctrl.clear();
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Clear Token'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await _updateService.setStoredGitHubToken(ctrl.text);
+      await _loadUpdatePrefs();
+    }
   }
 
   Future<void> _calculateStorage() async {
@@ -777,7 +878,66 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             const SizedBox(height: 18),
 
-            // 6. ABOUT
+            // 6. APP UPDATES (GITHUB RELEASES)
+            _sectionTitle('APP UPDATES (GITHUB RELEASES)'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Check for Updates on Launch'),
+                      subtitle: Text(_updateStatusText),
+                      value: _autoCheckUpdates,
+                      onChanged: (v) async {
+                        await _updateService.setAutoCheckEnabled(v);
+                        if (mounted) setState(() => _autoCheckUpdates = v);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          icon: _checkingUpdates
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.system_update_rounded, size: 18),
+                          label: Text(
+                              _checkingUpdates ? 'Checking...' : 'Check for Updates'),
+                          onPressed: _checkingUpdates ? null : _checkUpdatesNow,
+                        ),
+                        OutlinedButton.icon(
+                          icon: Icon(
+                            _hasGitHubToken ? Icons.vpn_key_rounded : Icons.key_outlined,
+                            size: 18,
+                          ),
+                          label: Text(_hasGitHubToken
+                              ? 'Update Private Repo Token'
+                              : 'Configure Private Repo Token'),
+                          onPressed: _configureGitHubTokenDialog,
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          label: const Text('Open GitHub Releases'),
+                          onPressed: _updateService.openReleasesInBrowser,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            // 7. ABOUT
             _sectionTitle('ABOUT'),
             Card(
               child: Padding(

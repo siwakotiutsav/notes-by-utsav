@@ -24,8 +24,13 @@ enum CanvasTool {
 
 /// Interactive S Pen optimized handwriting & annotation canvas.
 ///
-/// Separates committed strokes into a cached [RepaintBoundary] while keeping
-/// the active stroke in its own lightweight repaint layer for low latency.
+/// v1.1 Performance & Gesture Architecture:
+/// - Active S Pen stroke updates flow through a dedicated [ValueNotifier] so
+///   pointer-move frames NEVER invoke `setState` on the page widget tree.
+/// - Committed vector strokes remain isolated inside a cached [RepaintBoundary].
+/// - Supports [cancelActiveTouchStroke] so multitouch pinch-to-zoom gestures
+///   never leave accidental ink dots on the page.
+/// - Supports an optional interactive GoodNotes-style zoom lens box overlay.
 class HandwritingCanvasWidget extends StatefulWidget {
   const HandwritingCanvasWidget({
     super.key,
@@ -52,6 +57,9 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.backgroundWidget,
     this.showRuler = false,
     this.snapToGrid = false,
+    this.isMultitouchNavigating = false,
+    this.zoomLensRect,
+    this.onZoomLensChanged,
     required this.onChanged,
     this.onConvertSelectionToText,
     this.onConvertSelectionToMath,
@@ -82,6 +90,9 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final Widget? backgroundWidget;
   final bool showRuler;
   final bool snapToGrid;
+  final bool isMultitouchNavigating;
+  final Rect? zoomLensRect;
+  final ValueChanged<Rect>? onZoomLensChanged;
   final void Function(List<StrokeModel> strokes, List<PageElementModel> elements)
       onChanged;
   final void Function(List<StrokeModel> selectedStrokes)?
@@ -102,8 +113,13 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   late List<StrokeModel> _strokes;
   late List<PageElementModel> _elements;
-  StrokeModel? _activeStroke;
+
+  // Low-latency ValueNotifiers avoid rebuilding the widget tree during stylus move.
+  final ValueNotifier<StrokeModel?> _activeStrokeNotifier = ValueNotifier(null);
+  final ValueNotifier<List<Offset>> _lassoPointsNotifier = ValueNotifier(const []);
+
   int? _activePointerId;
+  PointerDeviceKind? _activePointerKind;
   bool _invertedEraserActive = false;
 
   // Hold-to-snap timer
@@ -112,7 +128,6 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   Offset? _shapeStart;
 
   // Lasso state & clipboard
-  List<Offset> _lassoPoints = [];
   Set<String> _selectedStrokeIds = {};
   Offset? _dragSelectionStart;
   static List<StrokeModel> _clipboardStrokes = [];
@@ -141,12 +156,51 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     if (oldWidget.elements != widget.elements) {
       _elements = List<PageElementModel>.from(widget.elements);
     }
+    if (!oldWidget.isMultitouchNavigating && widget.isMultitouchNavigating) {
+      cancelActiveTouchStroke();
+    }
   }
 
   @override
   void dispose() {
     _holdTimer?.cancel();
+    _activeStrokeNotifier.dispose();
+    _lassoPointsNotifier.dispose();
     super.dispose();
+  }
+
+  /// Immediately aborts any in-flight finger touch stroke when a two-finger
+  /// pinch/pan gesture starts, preventing stray ink dots while leaving active
+  /// Samsung S Pen stylus strokes completely untouched!
+  void cancelActiveTouchStroke() {
+    if (_activePointerKind == PointerDeviceKind.touch) {
+      _holdTimer?.cancel();
+      _activePointerId = null;
+      _activePointerKind = null;
+      _shapeStart = null;
+      _dragSelectionStart = null;
+      _activeStrokeNotifier.value = null;
+      _lassoPointsNotifier.value = const [];
+    }
+  }
+
+  /// Adds an externally authored stroke (e.g., from the GoodNotes-style
+  /// Zoom Writing Window) while preserving Undo/Redo history cleanly.
+  void commitExternalStroke(StrokeModel stroke) {
+    _history.record(_strokes, _elements);
+    setState(() {
+      _strokes = [..._strokes, stroke];
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  /// Replaces strokes externally (e.g., erasing inside the Zoom Writing Window).
+  void replaceStrokesExternally(List<StrokeModel> nextStrokes) {
+    _history.record(_strokes, _elements);
+    setState(() {
+      _strokes = List<StrokeModel>.from(nextStrokes);
+    });
+    widget.onChanged(_strokes, _elements);
   }
 
   void undo() {
@@ -172,9 +226,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void clearSelection() {
+    _lassoPointsNotifier.value = const [];
     setState(() {
       _selectedStrokeIds = {};
-      _lassoPoints = [];
     });
   }
 
@@ -270,13 +324,17 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     return union;
   }
 
+  bool _isStylus(PointerEvent event) {
+    return event.kind == PointerDeviceKind.stylus ||
+        event.kind == PointerDeviceKind.invertedStylus;
+  }
+
   bool _isAllowedInput(PointerEvent event) {
-    if (event.kind == PointerDeviceKind.stylus ||
-        event.kind == PointerDeviceKind.invertedStylus ||
-        event.kind == PointerDeviceKind.mouse) {
+    if (_isStylus(event) || event.kind == PointerDeviceKind.mouse) {
       return true;
     }
-    // Palm rejection: ignore touch drawing when stylus-only mode is enabled.
+    if (widget.isMultitouchNavigating) return false;
+    // Palm rejection: ignore finger/palm touches when stylus-only mode is enabled.
     return !widget.palmRejectionStylusOnly;
   }
 
@@ -308,11 +366,21 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerDown(PointerDownEvent event) {
-    if (widget.activeTool == CanvasTool.pan) return;
+    // Allow S Pen writing even while Pan tool is selected for effortless GoodNotes flow!
+    if (widget.activeTool == CanvasTool.pan && !_isStylus(event)) return;
     if (!_isAllowedInput(event)) return;
-    if (_activePointerId != null) return;
+
+    // If a touch stroke is active and S Pen touches down, prioritize the S Pen.
+    if (_activePointerId != null) {
+      if (_isStylus(event) && _activePointerKind == PointerDeviceKind.touch) {
+        cancelActiveTouchStroke();
+      } else {
+        return;
+      }
+    }
 
     _activePointerId = event.pointer;
+    _activePointerKind = event.kind;
     final pos = event.localPosition;
     _invertedEraserActive = event.kind == PointerDeviceKind.invertedStylus;
 
@@ -332,8 +400,8 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       } else {
         setState(() {
           _selectedStrokeIds = {};
-          _lassoPoints = [pos];
         });
+        _lassoPointsNotifier.value = [pos];
       }
       return;
     }
@@ -359,26 +427,25 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       widget.onChanged(_strokes, _elements);
       widget.onEditElement?.call(el);
       _activePointerId = null;
+      _activePointerKind = null;
       return;
     }
 
     if (widget.activeTool == CanvasTool.shape) {
       _shapeStart = _applySnapping(pos);
       final template = _createEmptyStroke();
-      setState(() {
-        _activeStroke = ShapeRecognizer.createShape(
-          template,
-          widget.selectedShapeType == ShapeType.none
-              ? ShapeType.rectangle
-              : widget.selectedShapeType,
-          _shapeStart!,
-          _shapeStart!,
-        );
-      });
+      _activeStrokeNotifier.value = ShapeRecognizer.createShape(
+        template,
+        widget.selectedShapeType == ShapeType.none
+            ? ShapeType.rectangle
+            : widget.selectedShapeType,
+        _shapeStart!,
+        _shapeStart!,
+      );
       return;
     }
 
-    // Pen tool
+    // Pen tool (zero widget-tree rebuild on pointer down/move!)
     final snapped = _applySnapping(pos);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final stroke = _createEmptyStroke(
@@ -394,13 +461,15 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       ],
     );
     _lastMovePos = snapped;
-    setState(() {
-      _activeStroke = stroke;
-    });
+    _activeStrokeNotifier.value = stroke;
   }
 
   void _onPointerMove(PointerMoveEvent event) {
     if (event.pointer != _activePointerId) return;
+    if (widget.isMultitouchNavigating && _activePointerKind == PointerDeviceKind.touch) {
+      cancelActiveTouchStroke();
+      return;
+    }
     final pos = event.localPosition;
 
     if (_invertedEraserActive ||
@@ -421,32 +490,31 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
           }).toList();
         });
       } else {
-        setState(() {
-          _lassoPoints = [..._lassoPoints, pos];
-        });
+        _lassoPointsNotifier.value = [..._lassoPointsNotifier.value, pos];
       }
       return;
     }
 
-    if (widget.activeTool == CanvasTool.shape && _shapeStart != null && _activeStroke != null) {
+    final activeStroke = _activeStrokeNotifier.value;
+    if (widget.activeTool == CanvasTool.shape &&
+        _shapeStart != null &&
+        activeStroke != null) {
       final snapped = _applySnapping(pos);
-      setState(() {
-        _activeStroke = ShapeRecognizer.createShape(
-          _activeStroke!,
-          widget.selectedShapeType == ShapeType.none
-              ? ShapeType.rectangle
-              : widget.selectedShapeType,
-          _shapeStart!,
-          snapped,
-        );
-      });
+      _activeStrokeNotifier.value = ShapeRecognizer.createShape(
+        activeStroke,
+        widget.selectedShapeType == ShapeType.none
+            ? ShapeType.rectangle
+            : widget.selectedShapeType,
+        _shapeStart!,
+        snapped,
+      );
       return;
     }
 
-    if (_activeStroke != null) {
+    if (activeStroke != null) {
       final snapped = _applySnapping(pos);
-      final pts = _activeStroke!.points;
-      if (pts.isNotEmpty && (pts.last.offset - snapped).distance < 1.2) {
+      final pts = activeStroke.points;
+      if (pts.isNotEmpty && (pts.last.offset - snapped).distance < 1.1) {
         return;
       }
       final updatedPts = [
@@ -460,30 +528,26 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
           timestampMs: DateTime.now().millisecondsSinceEpoch,
         ),
       ];
-      setState(() {
-        _activeStroke = _activeStroke!.copyWith(points: updatedPts);
-      });
+      _activeStrokeNotifier.value = activeStroke.copyWith(points: updatedPts);
 
       // Hold-to-snap shape detection when stylus pauses for 480ms at stroke end
       if (widget.autoShapeHoldEnabled) {
         if (_lastMovePos == null || (snapped - _lastMovePos!).distance > 4.5) {
           _lastMovePos = snapped;
           _holdTimer?.cancel();
-          _holdTimer = Timer(const Duration(milliseconds: 480), _trySnapActiveStroke);
+          _holdTimer =
+              Timer(const Duration(milliseconds: 480), _trySnapActiveStroke);
         }
       }
     }
   }
 
   void _trySnapActiveStroke() {
-    if (_activeStroke == null || _activeStroke!.shapeType != ShapeType.none) {
-      return;
-    }
-    final recognized = ShapeRecognizer.recognize(_activeStroke!);
+    final active = _activeStrokeNotifier.value;
+    if (active == null || active.shapeType != ShapeType.none) return;
+    final recognized = ShapeRecognizer.recognize(active);
     if (recognized != null && mounted) {
-      setState(() {
-        _activeStroke = recognized;
-      });
+      _activeStrokeNotifier.value = recognized;
     }
   }
 
@@ -491,6 +555,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     if (event.pointer != _activePointerId) return;
     _holdTimer?.cancel();
     _activePointerId = null;
+    _activePointerKind = null;
 
     if (_invertedEraserActive ||
         widget.activeTool == CanvasTool.strokeEraser ||
@@ -505,28 +570,31 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
         _dragSelectionStart = null;
         widget.onChanged(_strokes, _elements);
       } else {
-        final selected =
-            StrokeEngine.selectStrokesInLasso(_strokes, _lassoPoints);
+        final selected = StrokeEngine.selectStrokesInLasso(
+          _strokes,
+          _lassoPointsNotifier.value,
+        );
+        _lassoPointsNotifier.value = const [];
         setState(() {
           _selectedStrokeIds = selected;
-          _lassoPoints = [];
         });
       }
       return;
     }
 
-    if (_activeStroke != null) {
+    final activeStroke = _activeStrokeNotifier.value;
+    if (activeStroke != null) {
       _history.record(_strokes, _elements);
-      var finalized = _activeStroke!;
+      var finalized = activeStroke;
       if (finalized.shapeType == ShapeType.none) {
         finalized = finalized.copyWith(
           points: StrokeEngine.smoothPoints(finalized.points, widget.smoothing),
         );
       }
+      _activeStrokeNotifier.value = null;
+      _shapeStart = null;
       setState(() {
         _strokes = [..._strokes, finalized];
-        _activeStroke = null;
-        _shapeStart = null;
       });
       widget.onChanged(_strokes, _elements);
     }
@@ -584,7 +652,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // 1. Paper / Template / PDF Background
+          // 1. Paper / Template / PDF Background (cached RepaintBoundary)
           Positioned.fill(
             child: RepaintBoundary(
               child: CustomPaint(
@@ -617,30 +685,41 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
             ),
           ),
 
-          // 4. Active Stroke + Pointer Listener (ultra-low latency layer)
+          // 4. Ultra-Low-Latency Active Stroke Layer (zero setState during stylus move!)
           Positioned.fill(
             child: Listener(
-              behavior: widget.activeTool == CanvasTool.pan
+              behavior: (widget.activeTool == CanvasTool.pan &&
+                      !widget.palmRejectionStylusOnly)
                   ? HitTestBehavior.translucent
                   : HitTestBehavior.opaque,
               onPointerDown: _onPointerDown,
               onPointerMove: _onPointerMove,
               onPointerUp: _onPointerUp,
               onPointerCancel: _onPointerUp,
-              child: CustomPaint(
-                painter: StrokeLayerPainter(
-                  strokes: const [],
-                  activeStroke: _activeStroke,
-                  lassoPolygon: _lassoPoints,
+              child: AnimatedBuilder(
+                animation: Listenable.merge([
+                  _activeStrokeNotifier,
+                  _lassoPointsNotifier,
+                ]),
+                builder: (_, __) => CustomPaint(
+                  painter: StrokeLayerPainter(
+                    strokes: const [],
+                    activeStroke: _activeStrokeNotifier.value,
+                    lassoPolygon: _lassoPointsNotifier.value,
+                  ),
                 ),
               ),
             ),
           ),
 
-          // 5. Draggable & Rotatable On-Canvas Ruler
+          // 5. GoodNotes-style Zoom Writing Region Lens Box on Page
+          if (widget.zoomLensRect != null)
+            _buildZoomLensOverlay(widget.zoomLensRect!),
+
+          // 6. Draggable & Rotatable On-Canvas Ruler
           if (widget.showRuler) _buildRulerOverlay(),
 
-          // 6. Floating Lasso Action Bar
+          // 7. Floating Lasso Action Bar
           if (selBounds != null && _selectedStrokeIds.isNotEmpty)
             Positioned(
               left: selBounds.left.clamp(8, math.max(8, widget.width - 360)),
@@ -648,6 +727,81 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
               child: _buildLassoActionBar(),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildZoomLensOverlay(Rect rect) {
+    return Positioned(
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      child: GestureDetector(
+        onPanUpdate: (d) {
+          final nextLeft =
+              (rect.left + d.delta.dx).clamp(0.0, math.max(0.0, widget.width - rect.width));
+          final nextTop =
+              (rect.top + d.delta.dy).clamp(0.0, math.max(0.0, widget.height - rect.height));
+          widget.onZoomLensChanged?.call(
+            Rect.fromLTWH(nextLeft, nextTop, rect.width, rect.height),
+          );
+        },
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: widget.accentColor.withValues(alpha: 0.10),
+                border: Border.all(color: widget.accentColor, width: 2.2),
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+            // Auto-advance margin preview stripe on right side of lens
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: rect.width * 0.22,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE2A44D).withValues(alpha: 0.14),
+                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(5)),
+                ),
+              ),
+            ),
+            // Bottom-right resize handle
+            Positioned(
+              right: -10,
+              bottom: -10,
+              child: GestureDetector(
+                onPanUpdate: (d) {
+                  final nextW = (rect.width + d.delta.dx)
+                      .clamp(140.0, widget.width - rect.left);
+                  final nextH = (rect.height + d.delta.dy)
+                      .clamp(68.0, widget.height - rect.top);
+                  widget.onZoomLensChanged?.call(
+                    Rect.fromLTWH(rect.left, rect.top, nextW, nextH),
+                  );
+                },
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: widget.accentColor,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                  child: const Icon(
+                    Icons.open_in_full_rounded,
+                    size: 11,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
