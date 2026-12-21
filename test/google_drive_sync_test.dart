@@ -45,9 +45,9 @@ class _SimulatedGoogleDriveClient implements GoogleDriveApiClient {
   @override
   Future<DriveAccountProfile?> connectGoogleAccount() async {
     _account = const DriveAccountProfile(
-      id: 'google_utsav_1',
-      email: 'utsav@gmail.com',
-      displayName: 'Utsav',
+      id: 'google_user_1',
+      email: 'user@example.com',
+      displayName: 'Test User',
     );
     return _account;
   }
@@ -155,7 +155,7 @@ void main() {
 
     // 1. Connect Google account & verify storage quota
     expect(await driveA.connectGoogleDrive(), isTrue);
-    expect(driveA.connectedAccount!.email, 'utsav@gmail.com');
+    expect(driveA.connectedAccount!.email, 'user@example.com');
     expect(driveA.storageQuota!.availableGb, closeTo(13.0, 0.1));
 
     // 2. Create notebook with vector strokes & sync to Google Drive

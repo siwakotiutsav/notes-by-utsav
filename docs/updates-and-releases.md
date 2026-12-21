@@ -14,13 +14,9 @@ Notes by Utsav (`v1.1.0+`) includes a built-in, security-first GitHub Releases u
    - Launches Android's official system package installer via scoped `FileProvider` (`cache/updates/`).
    - **Data Safety**: Updating in-place preserves all local SQLite notebooks, S Pen strokes, PDFs, audio notes, `.nbu` backups, and preferences.
 
-## Note About Private GitHub Repositories
-Because `siwakotiutsav/notes-by-utsav` is **private**:
-- Unauthenticated requests to GitHub's Releases API return `404`.
-- To enable automatic in-app update checks against your private repo without ever hardcoding secrets in the APK:
-  1. Create a GitHub **Fine-Grained Personal Access Token** scoped ONLY to `notes-by-utsav` with **Contents: Read-only**.
-  2. Open **Settings → App Updates → Configure Private Repo Token** on your tablet and paste the token (stored strictly in local tablet preferences).
-- Alternatively, tap **Open GitHub Releases** to download directly in your signed-in tablet browser.
+## Public vs. Private GitHub Repositories
+- **Public repository (`siwakotiutsav/notes-by-utsav` once public)**: Automatic launch update checks and one-tap APK downloads from `https://api.github.com/repos/siwakotiutsav/notes-by-utsav/releases/latest` work **out of the box with zero token required**!
+- **Private repository or custom fork**: Unauthenticated GitHub Releases API requests to private repos return `404`. If you keep a fork private (or want higher API rate limits), you can optionally add a local-only Fine-Grained Personal Access Token (`Contents: Read-only`) in **Settings → App Updates → Configure Private Repo Token**, or tap **Open GitHub Releases** to download in your signed-in browser.
 
 ## Publishing a New Version (e.g. `v1.2.0`)
 1. Bump `version:` in `pubspec.yaml` (e.g., `1.2.0+3`) and `UtsavBrand.appVersion` in `lib/core/branding/app_branding.dart`.

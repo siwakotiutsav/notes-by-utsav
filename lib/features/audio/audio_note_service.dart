@@ -18,8 +18,10 @@ class AudioNoteController extends ChangeNotifier {
 
   static const _uuid = Uuid();
   final AppDatabase db;
-  final AudioRecorder _recorder = AudioRecorder();
-  final AudioPlayer _player = AudioPlayer();
+  AudioRecorder? _recorderInstance;
+  AudioPlayer? _playerInstance;
+  AudioRecorder get _recorder => _recorderInstance ??= AudioRecorder();
+  AudioPlayer get _player => _playerInstance ??= AudioPlayer();
 
   bool isRecording = false;
   bool isPaused = false;
@@ -189,8 +191,8 @@ class AudioNoteController extends ChangeNotifier {
     _posSub?.cancel();
     _durSub?.cancel();
     _completeSub?.cancel();
-    _recorder.dispose();
-    _player.dispose();
+    _recorderInstance?.dispose();
+    _playerInstance?.dispose();
     super.dispose();
   }
 }

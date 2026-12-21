@@ -3,6 +3,7 @@ import 'package:local_auth/local_auth.dart';
 import 'core/branding/app_branding.dart';
 import 'core/database/app_database.dart';
 import 'core/services/settings_service.dart';
+import 'core/services/soft_keyboard_service.dart';
 import 'core/services/stylus_platform_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/audio/audio_note_service.dart';
@@ -22,6 +23,10 @@ Future<void> main() async {
 
   final settingsController = SettingsController();
   await settingsController.load();
+
+  final softKeyboardController =
+      SoftKeyboardController(settingsController: settingsController);
+  await softKeyboardController.applyPersistedPreference();
 
   final db = AppDatabase();
   final authController = AuthController();
@@ -53,6 +58,7 @@ Future<void> main() async {
 
   runApp(NotesByUtsavApp(
     settingsController: settingsController,
+    softKeyboardController: softKeyboardController,
     authController: authController,
     libraryController: libraryController,
     syncController: syncController,
@@ -66,6 +72,7 @@ class NotesByUtsavApp extends StatefulWidget {
   const NotesByUtsavApp({
     super.key,
     required this.settingsController,
+    required this.softKeyboardController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -75,6 +82,7 @@ class NotesByUtsavApp extends StatefulWidget {
   });
 
   final SettingsController settingsController;
+  final SoftKeyboardController softKeyboardController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -110,6 +118,16 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       widget.driveSyncController.onAppResumed();
+      widget.softKeyboardController.enforceSuppressionIfActive();
+    }
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!widget.softKeyboardController.isSuppressed) return;
+    final views = WidgetsBinding.instance.platformDispatcher.views;
+    if (views.isNotEmpty && views.first.viewInsets.bottom > 0) {
+      widget.softKeyboardController.enforceSuppressionIfActive();
     }
   }
 
@@ -188,6 +206,7 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp>
                     )
                   : HomeDashboardScreen(
                       settingsController: widget.settingsController,
+                      softKeyboardController: widget.softKeyboardController,
                       authController: widget.authController,
                       libraryController: widget.libraryController,
                       syncController: widget.syncController,

@@ -1,9 +1,9 @@
 # Installing Notes by Utsav on a Samsung Galaxy Tablet
 
-## Download the APK from Your Private GitHub Repository
-1. On your Samsung Galaxy tablet, open Chrome or Samsung Internet and sign in to your GitHub account (`siwakotiutsav`).
-2. Open your private repository: `https://github.com/siwakotiutsav/notes-by-utsav/releases`.
-3. Under **Notes by Utsav v1.0.0**, download `notes-by-utsav-v1.0.0.apk`.
+## Download the APK from GitHub Releases
+1. On your Samsung Galaxy tablet, open Chrome or Samsung Internet.
+2. Open the releases page: `https://github.com/siwakotiutsav/notes-by-utsav/releases`.
+3. Download the latest `notes-by-utsav-vX.Y.Z.apk` (for example `notes-by-utsav-v1.2.0.apk`).
 
 ## Install the APK
 1. Tap the downloaded `notes-by-utsav-v1.0.0.apk` in **My Files → Downloads**.

@@ -1,8 +1,10 @@
 package com.utsav.notesbyutsav
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +13,10 @@ import android.provider.Settings
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.TextView
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -29,9 +35,11 @@ import java.security.MessageDigest
 class MainActivity : FlutterFragmentActivity() {
 
     private val stylusChannel = "com.utsav.notesbyutsav/stylus"
+    private val keyboardChannel = "com.utsav.notesbyutsav/keyboard"
     private val updaterChannel = "com.utsav.notesbyutsav/updater"
     private var stylusMethodChannel: MethodChannel? = null
     private var unbufferedStylusEnabled: Boolean = true
+    private var softKeyboardSuppressed: Boolean = false
     private var stylusPrimaryButtonDown: Boolean = false
     private var lastStylusButtonPressMs: Long = 0L
 
@@ -62,6 +70,26 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "getStylusCapabilities" -> {
                         result.success(buildStylusCapabilities())
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, keyboardChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setSoftKeyboardSuppressed" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        softKeyboardSuppressed = enabled
+                        applySoftKeyboardPolicy()
+                        result.success(true)
+                    }
+                    "hideSoftKeyboardNow" -> {
+                        hideSoftKeyboardInternal()
+                        result.success(true)
+                    }
+                    "isSoftKeyboardSuppressed" -> {
+                        result.success(softKeyboardSuppressed)
                     }
                     else -> result.notImplemented()
                 }
@@ -319,6 +347,60 @@ class MainActivity : FlutterFragmentActivity() {
             recordStylusButtonPress(source)
         } else if (!isPrimaryDown && stylusPrimaryButtonDown) {
             stylusPrimaryButtonDown = false
+        }
+    }
+
+    private fun applySoftKeyboardPolicy() {
+        runOnUiThread {
+            if (softKeyboardSuppressed) {
+                window?.setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                )
+                (currentFocus as? TextView)?.showSoftInputOnFocus = false
+                hideSoftKeyboardInternal()
+            } else {
+                window?.setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED or
+                        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                )
+                (currentFocus as? TextView)?.showSoftInputOnFocus = true
+            }
+        }
+    }
+
+    private fun hideSoftKeyboardInternal() {
+        runOnUiThread {
+            try {
+                val targetView = currentFocus ?: window?.decorView
+                if (targetView != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        window?.insetsController?.hide(WindowInsets.Type.ime())
+                    }
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(targetView.windowToken, 0)
+                }
+            } catch (_: Exception) {
+                // Safely ignore if window token is not yet attached.
+            }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // When a detachable Samsung Book Cover Keyboard is disconnected or folded back,
+        // Android triggers a configuration change and often auto-shows the soft IME.
+        if (softKeyboardSuppressed) {
+            applySoftKeyboardPolicy()
+            window?.decorView?.postDelayed({ if (softKeyboardSuppressed) hideSoftKeyboardInternal() }, 80L)
+            window?.decorView?.postDelayed({ if (softKeyboardSuppressed) hideSoftKeyboardInternal() }, 240L)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && softKeyboardSuppressed) {
+            applySoftKeyboardPolicy()
         }
     }
 

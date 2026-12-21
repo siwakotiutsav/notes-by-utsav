@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/branding/app_branding.dart';
 import '../../core/models/models.dart';
 import '../../core/services/settings_service.dart';
+import '../../core/services/soft_keyboard_service.dart';
 import '../audio/audio_note_service.dart';
 import '../auth/auth_service.dart';
 import '../backup/backup_service.dart';
@@ -58,6 +59,7 @@ class HomeDashboardScreen extends StatefulWidget {
   const HomeDashboardScreen({
     super.key,
     required this.settingsController,
+    this.softKeyboardController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -68,6 +70,7 @@ class HomeDashboardScreen extends StatefulWidget {
   });
 
   final SettingsController settingsController;
+  final SoftKeyboardController? softKeyboardController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -130,6 +133,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           library: widget.libraryController,
           settings: widget.settingsController.settings,
           settingsController: widget.settingsController,
+          softKeyboardController: widget.softKeyboardController,
           driveSyncController: widget.driveSyncController,
           audioController: widget.audioController,
           initialPageIndex: pageIndex,
@@ -141,6 +145,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   library: widget.libraryController,
                   settings: widget.settingsController.settings,
                   settingsController: widget.settingsController,
+                  softKeyboardController: widget.softKeyboardController,
                   driveSyncController: widget.driveSyncController,
                   audioController: widget.audioController,
                   initialPageIndex: pageIndex,
@@ -799,6 +804,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
       case DashboardSection.settings:
         return SettingsView(
           settingsController: widget.settingsController,
+          softKeyboardController: widget.softKeyboardController,
           authController: widget.authController,
           libraryController: widget.libraryController,
           syncController: widget.syncController,

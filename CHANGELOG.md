@@ -2,6 +2,19 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [1.2.0] - 2026-12-21
+
+### Added
+- **Built-In Soft Keyboard Toggle (S Pen / Detachable Keyboard Lock)**:
+  - One-tap toggle button (`KB Off` / keyboard icon) directly in the main note editor toolbar with clear visual status indicator.
+  - Native Android `MainActivity` IME suppression (`com.utsav.notesbyutsav/keyboard`) enforcing `SOFT_INPUT_STATE_ALWAYS_HIDDEN`, `InputMethodManager.hideSoftInputFromWindow`, API 30+ `WindowInsetsController.hide(ime())`, and `onConfigurationChanged` guards so detaching or folding back a Samsung Book Cover Keyboard no longer pops up the on-screen soft keyboard over the canvas.
+  - Flutter `SoftKeyboardController` combining `SystemChannels.textInput.invokeMethod('TextInput.hide')`, metric-change guards, `TextInputType.none` in text dialogs while suppressed, and local `SharedPreferences` persistence across sessions.
+  - Also accessible in **Settings → Writing & S Pen → Suppress On-Screen Soft Keyboard (S Pen Lock)**.
+- **Public Repository Readiness**:
+  - Added safe setup templates (`android/app/google-services.example.json` and `android/key.properties.example`).
+  - Strengthened `.gitignore` for APKs, AABs, SHA-256 artifacts, and variant Firebase config files.
+  - Updated `README.md`, `CONTRIBUTING.md`, and `docs/updates-and-releases.md` for public GitHub Releases auto-updates and external contributors.
+
 ## [1.1.1] - 2026-12-20
 
 ### Added

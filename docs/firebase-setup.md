@@ -16,7 +16,7 @@
 4. Add the **Release Signing Certificate Fingerprints** (already generated and wired into GitHub Actions):
    - **SHA-1**: `1C:B8:3A:63:84:8C:2D:7D:96:58:24:FE:58:67:B3:93:9D:96:BF:85`
    - **SHA-256**: `80:C5:3C:28:A8:F4:EC:4C:E1:17:99:DC:B0:C6:E3:29:3C:B3:D9:3C:2E:F5:2B:7B:B3:3B:59:DD:F2:EC:22:7F`
-5. Download `google-services.json`.
+5. Download `google-services.json` and place it at `android/app/google-services.json` for local builds (this path is git-ignored; see `android/app/google-services.example.json` for the expected structure). External contributors building their own fork should create their own Firebase project and signing keystore (`android/key.properties.example`).
 
 ## Step 3: Enable Firebase Services
 1. **Authentication → Sign-in method**: Enable **Google** provider and set your support email.

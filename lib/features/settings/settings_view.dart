@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/branding/app_branding.dart';
 import '../../core/models/models.dart';
 import '../../core/services/settings_service.dart';
+import '../../core/services/soft_keyboard_service.dart';
 import '../../core/services/stylus_platform_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../firebase_options.dart';
@@ -26,6 +27,7 @@ class SettingsView extends StatefulWidget {
   const SettingsView({
     super.key,
     required this.settingsController,
+    this.softKeyboardController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -35,6 +37,7 @@ class SettingsView extends StatefulWidget {
   });
 
   final SettingsController settingsController;
+  final SoftKeyboardController? softKeyboardController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -233,10 +236,10 @@ class _SettingsViewState extends State<SettingsView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Because notes-by-utsav is a private GitHub repository, optional automatic '
-                'update checks require a personal fine-grained token with ONLY '
-                '"Contents: Read-only" permission. The token is stored locally on your tablet '
-                'and never committed to the APK.',
+                'Public GitHub Releases work automatically with zero token. '
+                'An optional fine-grained GitHub token ("Contents: Read-only") is only '
+                'needed if your repository is private or you want higher GitHub API rate limits. '
+                'Any token is stored locally on your device and never bundled in the APK.',
                 style: TextStyle(fontSize: 12.5),
               ),
               const SizedBox(height: 12),
@@ -720,6 +723,22 @@ class _SettingsViewState extends State<SettingsView> {
                       value: s.palmRejectionStylusOnly,
                       onChanged: (v) => widget.settingsController
                           .update(s.copyWith(palmRejectionStylusOnly: v)),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Suppress On-Screen Soft Keyboard (S Pen Lock)'),
+                      subtitle: const Text(
+                        'Prevent the Android soft keyboard from popping up when detaching or folding a physical keyboard',
+                      ),
+                      value: s.softKeyboardSuppressed,
+                      onChanged: (v) async {
+                        if (widget.softKeyboardController != null) {
+                          await widget.softKeyboardController!.setSuppressed(v);
+                        } else {
+                          await widget.settingsController
+                              .update(s.copyWith(softKeyboardSuppressed: v));
+                        }
+                      },
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,

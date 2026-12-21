@@ -48,7 +48,16 @@ android/key.properties
 .env
 .env.*
 android/app/google-services.json
+android/app/google-services.*.json
+!android/app/google-services.example.json
 lib/firebase_options.local.dart
+firebase-debug.log*
+
+# Release build artifacts
+dist/
+*.apk
+*.aab
+*.sha256
 
 # Personal user backups & exports
 *.nbu

@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
 import '../../core/services/settings_service.dart';
+import '../../core/services/soft_keyboard_service.dart';
 import '../../core/services/stylus_platform_service.dart';
 import '../ai/ai_assistant_service.dart';
 import '../audio/audio_note_service.dart';
@@ -49,6 +50,7 @@ class NotebookEditorScreen extends StatefulWidget {
     required this.settings,
     required this.audioController,
     this.settingsController,
+    this.softKeyboardController,
     this.driveSyncController,
     this.initialPageIndex = 0,
     required this.onSwitchNotebook,
@@ -58,6 +60,7 @@ class NotebookEditorScreen extends StatefulWidget {
   final LibraryController library;
   final AppSettings settings;
   final SettingsController? settingsController;
+  final SoftKeyboardController? softKeyboardController;
   final GoogleDriveSyncController? driveSyncController;
   final AudioNoteController audioController;
   final int initialPageIndex;
@@ -102,6 +105,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   StreamSubscription<String>? _stylusSub;
   String? _stylusBannerText;
   Timer? _stylusBannerTimer;
+  late bool _softKeyboardSuppressed;
 
   // Writing tool state
   CanvasTool _activeTool = CanvasTool.pen;
@@ -148,12 +152,19 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     _smoothing = widget.settings.smoothing;
     _zoomWritingMagnification = widget.settings.zoomWritingMagnification;
     _zoomWritingAutoAdvance = widget.settings.zoomWritingAutoAdvance;
+    _softKeyboardSuppressed = widget.softKeyboardController?.isSuppressed ??
+        widget.settings.softKeyboardSuppressed;
     _currentPageIndex = widget.initialPageIndex;
     _horizontalPageCtrl = PageController(initialPage: _currentPageIndex);
     widget.library.registerOpenTab(_notebook.id);
     _stylusSub = StylusPlatformService.onStylusDoublePress.listen((_) {
       _handlePenEraserShortcut(fromHardwareButton: true);
     });
+    if (_softKeyboardSuppressed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.softKeyboardController?.enforceSuppressionIfActive();
+      });
+    }
     _loadPages();
   }
 
@@ -217,6 +228,30 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     });
     _stylusBannerTimer?.cancel();
     _stylusBannerTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _stylusBannerText = null);
+    });
+  }
+
+  Future<void> _toggleSoftKeyboardSuppression() async {
+    final bool next;
+    if (widget.softKeyboardController != null) {
+      next = await widget.softKeyboardController!.toggle();
+    } else {
+      next = !_softKeyboardSuppressed;
+      final sc = widget.settingsController;
+      if (sc != null) {
+        await sc.update(sc.settings.copyWith(softKeyboardSuppressed: next));
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _softKeyboardSuppressed = next;
+      _stylusBannerText = next
+          ? 'Soft Keyboard Suppressed (S Pen Lock)'
+          : 'Soft Keyboard Allowed';
+    });
+    _stylusBannerTimer?.cancel();
+    _stylusBannerTimer = Timer(const Duration(milliseconds: 1400), () {
       if (mounted) setState(() => _stylusBannerText = null);
     });
   }
@@ -649,8 +684,28 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 TextField(
                   controller: textCtrl,
                   maxLines: 5,
-                  autofocus: true,
+                  autofocus: !_softKeyboardSuppressed,
+                  keyboardType: _softKeyboardSuppressed
+                      ? TextInputType.none
+                      : TextInputType.multiline,
                 ),
+                if (_softKeyboardSuppressed) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActionChip(
+                      avatar: const Icon(Icons.keyboard_outlined, size: 16),
+                      label: const Text(
+                        'Soft keyboard is suppressed — Tap to allow',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onPressed: () async {
+                        await _toggleSoftKeyboardSuppression();
+                        setLocal(() {});
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1581,6 +1636,62 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               tooltip: 'Quick Toggle Pen ↔ Eraser (S Pen Double-Press Fallback)',
               selected: false,
               onTap: () => _handlePenEraserShortcut(fromHardwareButton: false),
+            ),
+            // One-Tap Soft Keyboard Toggle (S Pen / Detachable Keyboard Lock)
+            Tooltip(
+              message: _softKeyboardSuppressed
+                  ? 'Soft Keyboard Suppressed (S Pen Lock) — Tap to allow on-screen keyboard'
+                  : 'Soft Keyboard Allowed — Tap to suppress on-screen keyboard',
+              child: InkWell(
+                key: const ValueKey('soft_keyboard_toggle_btn'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: _toggleSoftKeyboardSuppression,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: _softKeyboardSuppressed ? 10 : 8,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _softKeyboardSuppressed
+                        ? const Color(0xFFE2A44D).withValues(alpha: 0.22)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _softKeyboardSuppressed
+                          ? const Color(0xFFE2A44D)
+                          : Colors.transparent,
+                      width: 1.3,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _softKeyboardSuppressed
+                            ? Icons.keyboard_hide_rounded
+                            : Icons.keyboard_outlined,
+                        size: 20,
+                        color: _softKeyboardSuppressed
+                            ? const Color(0xFFB5761A)
+                            : scheme.onSurface,
+                      ),
+                      if (_softKeyboardSuppressed) ...[
+                        const SizedBox(width: 4),
+                        const Text(
+                          'KB Off',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFB5761A),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ),
             _toolPill(
               icon: Icons.gesture_rounded,
