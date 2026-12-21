@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -620,8 +619,6 @@ class GoogleDriveSyncController extends ChangeNotifier {
     final localFolders = await db.getFolders(ownerUid, includeDeleted: true);
     final localPlanners = await db.getAllPlannerEntries(ownerUid);
     final localBoards = await db.getWhiteboards(ownerUid, includeDeleted: true);
-    // Only custom templates are synced — never upload built-in bundled templates!
-    final localCustomTemplates = await db.getCustomTemplates(ownerUid);
 
     if (existing.isNotEmpty) {
       try {
