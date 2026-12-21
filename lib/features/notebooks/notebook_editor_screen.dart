@@ -6,8 +6,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
+import '../../core/services/settings_service.dart';
+import '../../core/services/stylus_platform_service.dart';
 import '../ai/ai_assistant_service.dart';
 import '../audio/audio_note_service.dart';
+import '../drive/google_drive_sync_service.dart';
 import '../handwriting/canvas_widget.dart';
 import '../handwriting/paper_painter.dart';
 import '../handwriting/zoom_viewport.dart';
@@ -45,6 +48,8 @@ class NotebookEditorScreen extends StatefulWidget {
     required this.library,
     required this.settings,
     required this.audioController,
+    this.settingsController,
+    this.driveSyncController,
     this.initialPageIndex = 0,
     required this.onSwitchNotebook,
   });
@@ -52,6 +57,8 @@ class NotebookEditorScreen extends StatefulWidget {
   final NotebookModel notebook;
   final LibraryController library;
   final AppSettings settings;
+  final SettingsController? settingsController;
+  final GoogleDriveSyncController? driveSyncController;
   final AudioNoteController audioController;
   final int initialPageIndex;
   final void Function(NotebookModel target, {int pageIndex}) onSwitchNotebook;
@@ -82,10 +89,19 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   bool _isMultitouchNavigating = false;
   PageScrollDirection _scrollMode = PageScrollDirection.singleZoomable;
 
-  // GoodNotes-style Zoom Writing Window state
+  // GoodNotes-style Zoom Writing Window state (with shared real-time live stroke!)
+  final ValueNotifier<StrokeModel?> _sharedLiveStrokeNotifier = ValueNotifier(null);
   bool _zoomWindowOpen = false;
   Rect _zoomLensRect = const Rect.fromLTWH(48, 96, 320, 116);
+  late double _zoomWritingMagnification;
+  late bool _zoomWritingAutoAdvance;
   Size _lastViewportSize = Size.zero;
+
+  // Samsung S Pen double-press toggle state machine & native listener
+  final StylusToolToggleController _stylusToggle = StylusToolToggleController();
+  StreamSubscription<String>? _stylusSub;
+  String? _stylusBannerText;
+  Timer? _stylusBannerTimer;
 
   // Writing tool state
   CanvasTool _activeTool = CanvasTool.pen;
@@ -130,9 +146,14 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     _penThickness = widget.settings.defaultPenThickness;
     _pressureResponse = widget.settings.pressureSensitivity;
     _smoothing = widget.settings.smoothing;
+    _zoomWritingMagnification = widget.settings.zoomWritingMagnification;
+    _zoomWritingAutoAdvance = widget.settings.zoomWritingAutoAdvance;
     _currentPageIndex = widget.initialPageIndex;
     _horizontalPageCtrl = PageController(initialPage: _currentPageIndex);
     widget.library.registerOpenTab(_notebook.id);
+    _stylusSub = StylusPlatformService.onStylusDoublePress.listen((_) {
+      _handlePenEraserShortcut(fromHardwareButton: true);
+    });
     _loadPages();
   }
 
@@ -152,10 +173,52 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   @override
   void dispose() {
     _autosaveTimer?.cancel();
+    _stylusBannerTimer?.cancel();
+    _stylusSub?.cancel();
+    _sharedLiveStrokeNotifier.dispose();
     _zoomController.dispose();
     _horizontalPageCtrl.dispose();
     _verticalScrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _handlePenEraserShortcut({required bool fromHardwareButton}) {
+    final currentSettings = widget.settingsController?.settings ?? widget.settings;
+    final action = fromHardwareButton
+        ? currentSettings.sPenDoublePressAction
+        : SPenDoublePressAction.togglePenEraser;
+    final result = _stylusToggle.toggle(
+      action: action,
+      currentTool: _activeTool,
+      currentPen: SavedPenState(
+        penType: _penType,
+        color: _penColor,
+        thickness: _penThickness,
+        opacity: _penOpacity,
+        pressureResponse: _pressureResponse,
+        smoothing: _smoothing,
+      ),
+    );
+    if (!result.didSwitch || !mounted) return;
+    setState(() {
+      _activeTool = result.nextTool;
+      if (result.restoredPen != null) {
+        final p = result.restoredPen!;
+        _penType = p.penType;
+        _penColor = p.color;
+        _penThickness = p.thickness;
+        _penOpacity = p.opacity;
+        _pressureResponse = p.pressureResponse;
+        _smoothing = p.smoothing;
+      }
+      _stylusBannerText = fromHardwareButton
+          ? 'S Pen Double-Press → ${result.label}'
+          : 'Switched → ${result.label}';
+    });
+    _stylusBannerTimer?.cancel();
+    _stylusBannerTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _stylusBannerText = null);
+    });
   }
 
   Future<void> _loadPages() async {
@@ -219,8 +282,13 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     _autosaveTimer?.cancel();
     _autosaveTimer = Timer(const Duration(milliseconds: 350), () async {
       await widget.library.savePage(_notebook, updatedPage);
+      final liveSettings = widget.settingsController?.settings ?? widget.settings;
+      widget.driveSyncController?.scheduleSettledSync(
+        ownerUid: widget.library.ownerUid,
+        syncEnabled: liveSettings.googleDriveSyncEnabled,
+      );
       if (mounted) {
-        setState(() => _saveIndicator = 'Saved');
+        setState(() => _saveIndicator = 'Saved locally');
       }
     });
   }
@@ -962,7 +1030,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 children: [
                   Text(_notebook.title, style: const TextStyle(fontSize: 15.5)),
                   Text(
-                    'Page ${_currentPageIndex + 1}/${_pages.length}  •  $_saveIndicator',
+                    'Page ${_currentPageIndex + 1}/${_pages.length}  •  ${widget.driveSyncController != null ? widget.driveSyncController!.badgeState.label : _saveIndicator}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -1133,6 +1201,33 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                               child: Stack(
                                 children: [
                                   _buildPageSurface(page),
+                                  // Subtle S Pen double-press tool-switch feedback pill
+                                  if (_stylusBannerText != null)
+                                    Positioned(
+                                      top: 14,
+                                      left: 0,
+                                      right: 0,
+                                      child: Center(
+                                        child: Material(
+                                          elevation: 4,
+                                          borderRadius: BorderRadius.circular(20),
+                                          color: const Color(0xFF151A30)
+                                              .withValues(alpha: 0.9),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 14, vertical: 7),
+                                            child: Text(
+                                              _stylusBannerText!,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   // Focus mode quick pill
                                   if (_focusMode)
                                     Positioned(
@@ -1158,7 +1253,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                                 ],
                               ),
                             ),
-                            // GoodNotes-style Docked Zoom Writing Window
+                            // GoodNotes-style Docked Zoom Writing Window (real-time synced!)
                             if (_zoomWindowOpen)
                               ZoomWritingWindow(
                                 page: page,
@@ -1173,8 +1268,29 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                                 palmRejectionStylusOnly:
                                     widget.settings.palmRejectionStylusOnly,
                                 accentColor: widget.settings.accent.color,
+                                magnification: _zoomWritingMagnification,
+                                autoAdvanceEnabled: _zoomWritingAutoAdvance,
+                                sharedLiveStrokeNotifier:
+                                    _sharedLiveStrokeNotifier,
                                 onRegionChanged: (next) =>
                                     setState(() => _zoomLensRect = next),
+                                onMagnificationChanged: (mag) {
+                                  setState(() => _zoomWritingMagnification = mag);
+                                  final sc = widget.settingsController;
+                                  if (sc != null) {
+                                    sc.update(sc.settings
+                                        .copyWith(zoomWritingMagnification: mag));
+                                  }
+                                },
+                                onAutoAdvanceChanged: (enabled) {
+                                  setState(
+                                      () => _zoomWritingAutoAdvance = enabled);
+                                  final sc = widget.settingsController;
+                                  if (sc != null) {
+                                    sc.update(sc.settings.copyWith(
+                                        zoomWritingAutoAdvance: enabled));
+                                  }
+                                },
                                 onStrokeCommitted: (stroke) {
                                   _canvasKey.currentState
                                       ?.commitExternalStroke(stroke);
@@ -1324,6 +1440,8 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           zoomLensRect:
               (_zoomWindowOpen && index == _currentPageIndex) ? _zoomLensRect : null,
           onZoomLensChanged: (rect) => setState(() => _zoomLensRect = rect),
+          sharedLiveStrokeNotifier:
+              index == _currentPageIndex ? _sharedLiveStrokeNotifier : null,
           backgroundWidget: pg.pdfPageIndex != null &&
                   _pdfPageCache[pg.pdfPageIndex!] != null
               ? Image.memory(
@@ -1457,6 +1575,12 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                     ? CanvasTool.partialEraser
                     : CanvasTool.strokeEraser;
               }),
+            ),
+            _toolPill(
+              icon: Icons.swap_horiz_rounded,
+              tooltip: 'Quick Toggle Pen ↔ Eraser (S Pen Double-Press Fallback)',
+              selected: false,
+              onTap: () => _handlePenEraserShortcut(fromHardwareButton: false),
             ),
             _toolPill(
               icon: Icons.gesture_rounded,

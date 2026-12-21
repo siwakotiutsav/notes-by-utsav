@@ -60,6 +60,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.isMultitouchNavigating = false,
     this.zoomLensRect,
     this.onZoomLensChanged,
+    this.sharedLiveStrokeNotifier,
     required this.onChanged,
     this.onConvertSelectionToText,
     this.onConvertSelectionToMath,
@@ -93,6 +94,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final bool isMultitouchNavigating;
   final Rect? zoomLensRect;
   final ValueChanged<Rect>? onZoomLensChanged;
+  final ValueNotifier<StrokeModel?>? sharedLiveStrokeNotifier;
   final void Function(List<StrokeModel> strokes, List<PageElementModel> elements)
       onChanged;
   final void Function(List<StrokeModel> selectedStrokes)?
@@ -700,11 +702,14 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                 animation: Listenable.merge([
                   _activeStrokeNotifier,
                   _lassoPointsNotifier,
+                  if (widget.sharedLiveStrokeNotifier != null)
+                    widget.sharedLiveStrokeNotifier!,
                 ]),
                 builder: (_, __) => CustomPaint(
                   painter: StrokeLayerPainter(
                     strokes: const [],
-                    activeStroke: _activeStrokeNotifier.value,
+                    activeStroke: _activeStrokeNotifier.value ??
+                        widget.sharedLiveStrokeNotifier?.value,
                     lassoPolygon: _lassoPointsNotifier.value,
                   ),
                 ),

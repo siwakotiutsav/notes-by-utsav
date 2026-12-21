@@ -7,11 +7,14 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/branding/app_branding.dart';
 import '../../core/models/models.dart';
 import '../../core/services/settings_service.dart';
+import '../../core/services/stylus_platform_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../firebase_options.dart';
 import '../ai/ai_assistant_service.dart';
 import '../auth/auth_service.dart';
 import '../backup/backup_service.dart';
+import '../drive/google_drive_client.dart';
+import '../drive/google_drive_sync_service.dart';
 import '../notebooks/notebook_repository.dart';
 import '../sync/cloud_sync_service.dart';
 import '../updates/github_update_service.dart';
@@ -26,6 +29,7 @@ class SettingsView extends StatefulWidget {
     required this.authController,
     required this.libraryController,
     required this.syncController,
+    required this.driveSyncController,
     required this.backupService,
     required this.onAccountChanged,
   });
@@ -34,6 +38,7 @@ class SettingsView extends StatefulWidget {
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
+  final GoogleDriveSyncController driveSyncController;
   final BackupRestoreService backupService;
   final Future<void> Function() onAccountChanged;
 
@@ -50,12 +55,132 @@ class _SettingsViewState extends State<SettingsView> {
   bool _autoCheckUpdates = true;
   String _updateStatusText = 'Ready to check GitHub Releases';
   bool _hasGitHubToken = false;
+  StylusCapabilityInfo _stylusCap = StylusCapabilityInfo.unsupportedFallback;
 
   @override
   void initState() {
     super.initState();
     _calculateStorage();
     _loadUpdatePrefs();
+    _loadStylusCapabilities();
+  }
+
+  Future<void> _loadStylusCapabilities() async {
+    final cap = await StylusPlatformService.getStylusCapabilities();
+    if (mounted) setState(() => _stylusCap = cap);
+  }
+
+  Future<void> _openRestoreFromDriveDialog() async {
+    final drive = widget.driveSyncController;
+    if (!drive.isConnected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connect your Google Drive account first.')),
+      );
+      return;
+    }
+    List<DriveFileMeta> backups = [];
+    try {
+      backups = await drive.listDriveBackups();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not list Google Drive backups: $e')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        bool restoring = false;
+        double progress = 0;
+        String status = '';
+        return StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('Restore Backup from Google Drive'),
+            content: SizedBox(
+              width: 460,
+              height: 300,
+              child: restoring
+                  ? Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        LinearProgressIndicator(value: progress),
+                        const SizedBox(height: 12),
+                        Text(status),
+                      ],
+                    )
+                  : backups.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'No .nbu backups found in Google Drive (Notes by Utsav/Backups) yet.',
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: backups.length,
+                          itemBuilder: (_, i) {
+                            final b = backups[i];
+                            final kb = (b.sizeBytes / 1024).toStringAsFixed(1);
+                            final ts = b.modifiedTime
+                                    ?.toLocal()
+                                    .toString()
+                                    .substring(0, 16) ??
+                                'Unknown date';
+                            return ListTile(
+                              leading: const Icon(Icons.cloud_download_outlined),
+                              title: Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text('$ts  •  $kb KB'),
+                              trailing: FilledButton.tonal(
+                                onPressed: () async {
+                                  setLocal(() {
+                                    restoring = true;
+                                    progress = 0.1;
+                                    status = 'Starting restore...';
+                                  });
+                                  try {
+                                    final count = await drive.restoreDriveBackup(
+                                      backupFile: b,
+                                      targetOwnerUid: widget.libraryController.ownerUid,
+                                      onProgress: (p, msg) => setLocal(() {
+                                        progress = p;
+                                        status = msg;
+                                      }),
+                                    );
+                                    await widget.libraryController.refreshAll();
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Restored $count notebook(s) from Google Drive.',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    setLocal(() {
+                                      restoring = false;
+                                      status = 'Restore failed: $e';
+                                    });
+                                  }
+                                },
+                                child: const Text('Restore'),
+                              ),
+                            );
+                          },
+                        ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: restoring ? null : () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _loadUpdatePrefs() async {
@@ -357,12 +482,14 @@ class _SettingsViewState extends State<SettingsView> {
         widget.settingsController,
         widget.authController,
         widget.syncController,
+        widget.driveSyncController,
         widget.libraryController,
       ]),
       builder: (context, _) {
         final s = widget.settingsController.settings;
         final auth = widget.authController;
         final sync = widget.syncController;
+        final drive = widget.driveSyncController;
         final lib = widget.libraryController;
 
         return ListView(
@@ -601,6 +728,49 @@ class _SettingsViewState extends State<SettingsView> {
                       onChanged: (v) => widget.settingsController
                           .update(s.copyWith(autoShapeHoldEnabled: v)),
                     ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<SPenDoublePressAction>(
+                      value: s.sPenDoublePressAction,
+                      decoration: const InputDecoration(
+                        labelText: 'S Pen Double-Press Action',
+                      ),
+                      items: SPenDoublePressAction.values
+                          .map((a) => DropdownMenuItem(value: a, child: Text(a.label)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) {
+                          widget.settingsController
+                              .update(s.copyWith(sPenDoublePressAction: v));
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.surfaceContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            _stylusCap.supportsStylusSideButton
+                                ? Icons.draw_outlined
+                                : Icons.info_outline_rounded,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _stylusCap.capabilitySummary,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     _settingSlider(
                       'Default Thickness (${s.defaultPenThickness.toStringAsFixed(1)}px)',
                       s.defaultPenThickness,
@@ -631,54 +801,157 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             const SizedBox(height: 18),
 
-            // 4. CLOUD SYNC & BACKUP
-            _sectionTitle('CLOUD SYNC & AUTOMATIC BACKUP'),
+            // 4. CLOUD BACKUP & SYNC (GOOGLE DRIVE — LOCAL-FIRST)
+            _sectionTitle('CLOUD BACKUP & SYNC (GOOGLE DRIVE)'),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Allow Cloud Upload & Cross-Device Sync'),
-                      subtitle: const Text(
-                        'Notes are never uploaded without your explicit consent.',
-                      ),
-                      value: s.cloudConsentGranted,
-                      onChanged: (v) => widget.settingsController
-                          .update(s.copyWith(cloudConsentGranted: v)),
-                    ),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: Text('Sync Status: ${sync.statusMessage}'),
+                      leading: CircleAvatar(
+                        backgroundImage: drive.connectedAccount?.photoUrl != null
+                            ? NetworkImage(drive.connectedAccount!.photoUrl!)
+                            : null,
+                        child: drive.connectedAccount?.photoUrl == null
+                            ? Icon(drive.isConnected
+                                ? Icons.add_to_drive_rounded
+                                : Icons.cloud_off_outlined)
+                            : null,
+                      ),
+                      title: Text(
+                        drive.isConnected
+                            ? drive.connectedAccount!.email
+                            : 'Google Drive Not Connected',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                       subtitle: Text(
-                        'Last sync: ${sync.lastSuccessfulSync?.toLocal().toString().substring(0, 16) ?? "Never"}  •  Pending: ${sync.pendingUploadCount}',
+                        'Status: ${drive.badgeState.label}  •  ${drive.statusDetail}',
                       ),
-                      trailing: FilledButton.tonalIcon(
-                        icon: sync.isSyncing
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.sync_rounded),
-                        label: const Text('Sync Now'),
-                        onPressed: sync.isSyncing
-                            ? null
-                            : () async {
-                                final summary = await sync.syncNow(
-                                  ownerUid: auth.activeOwnerUid,
-                                  consentGranted: s.cloudConsentGranted,
+                      trailing: Chip(
+                        label: Text(drive.badgeState.label),
+                      ),
+                    ),
+                    if (drive.storageQuota != null &&
+                        drive.storageQuota!.limitBytes > 0) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            LinearProgressIndicator(
+                              value: (drive.storageQuota!.usageBytes /
+                                      drive.storageQuota!.limitBytes)
+                                  .clamp(0.0, 1.0),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Google Drive Storage: ${drive.storageQuota!.usedGb.toStringAsFixed(2)} GB used of ${drive.storageQuota!.limitGb.toStringAsFixed(1)} GB (${drive.storageQuota!.availableGb.toStringAsFixed(2)} GB free)',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        if (!drive.isConnected)
+                          FilledButton.icon(
+                            icon: const Icon(Icons.add_to_drive_rounded, size: 18),
+                            label: const Text('Connect Google Drive'),
+                            onPressed: () async {
+                              final ok = await drive.connectGoogleDrive();
+                              if (ok && mounted) {
+                                await widget.settingsController.update(
+                                  s.copyWith(googleDriveSyncEnabled: true),
                                 );
-                                await lib.refreshAll();
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(summary.message)),
+                              }
+                            },
+                          )
+                        else
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.link_off_rounded, size: 18),
+                            label: const Text('Disconnect Google Drive'),
+                            onPressed: drive.disconnectGoogleDrive,
+                          ),
+                        FilledButton.tonalIcon(
+                          icon: drive.isSyncing
+                              ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.sync_rounded, size: 18),
+                          label: const Text('Sync Now'),
+                          onPressed: (!drive.isConnected || drive.isSyncing)
+                              ? null
+                              : () async {
+                                  final res = await drive.syncNow(
+                                    ownerUid: lib.ownerUid,
                                   );
-                                }
-                              },
+                                  await lib.refreshAll();
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(res.message)),
+                                    );
+                                  }
+                                },
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                          label: const Text('Backup to Drive'),
+                          onPressed: (!drive.isConnected || _backupBusy)
+                              ? null
+                              : () async {
+                                  setState(() => _backupBusy = true);
+                                  try {
+                                    final rec = await drive.createAndUploadDriveBackup(
+                                      ownerUid: lib.ownerUid,
+                                    );
+                                    await lib.refreshAll();
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Verified backup uploaded to Notes by Utsav/Backups (${rec.notebookCount} notebooks).',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Drive backup failed: $e')),
+                                      );
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _backupBusy = false);
+                                  }
+                                },
+                        ),
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                          label: const Text('Restore Backup'),
+                          onPressed:
+                              drive.isConnected ? _openRestoreFromDriveDialog : null,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Automatic Google Drive Synchronization'),
+                      subtitle: Text(
+                        'Last successful sync: ${drive.lastSuccessfulSync?.toLocal().toString().substring(0, 16) ?? "Never"}  •  Uses minimal drive.file scope (Notes by Utsav folder only)',
                       ),
+                      value: s.googleDriveSyncEnabled,
+                      onChanged: (v) => widget.settingsController
+                          .update(s.copyWith(googleDriveSyncEnabled: v)),
                     ),
                     if (lib.conflicts.isNotEmpty) ...[
                       const Divider(),
@@ -693,27 +966,28 @@ class _SettingsViewState extends State<SettingsView> {
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           title: Text(c.title),
-                          subtitle: const Text('Concurrent edit detected on two devices'),
+                          subtitle: const Text(
+                              'Concurrent edit detected on two devices — nothing was overwritten'),
                           trailing: Wrap(
                             spacing: 6,
                             children: [
                               TextButton(
                                 onPressed: () async {
-                                  await sync.resolveConflict(c, resolution: 'local');
+                                  await drive.resolveConflict(c, resolution: 'local');
                                   await lib.refreshAll();
                                 },
                                 child: const Text('Keep Local'),
                               ),
                               TextButton(
                                 onPressed: () async {
-                                  await sync.resolveConflict(c, resolution: 'remote');
+                                  await drive.resolveConflict(c, resolution: 'remote');
                                   await lib.refreshAll();
                                 },
-                                child: const Text('Use Cloud'),
+                                child: const Text('Use Drive'),
                               ),
                               FilledButton.tonal(
                                 onPressed: () async {
-                                  await sync.resolveConflict(c, resolution: 'both');
+                                  await drive.resolveConflict(c, resolution: 'both');
                                   await lib.refreshAll();
                                 },
                                 child: const Text('Keep Both'),
@@ -725,13 +999,15 @@ class _SettingsViewState extends State<SettingsView> {
                     const Divider(height: 24),
                     DropdownButtonFormField<BackupFrequency>(
                       value: s.backupFrequency,
-                      decoration: const InputDecoration(labelText: 'Automatic Backup Frequency'),
+                      decoration: const InputDecoration(
+                          labelText: 'Local Backup Schedule'),
                       items: BackupFrequency.values
                           .map((f) => DropdownMenuItem(value: f, child: Text(f.label)))
                           .toList(),
                       onChanged: (v) {
                         if (v != null) {
-                          widget.settingsController.update(s.copyWith(backupFrequency: v));
+                          widget.settingsController
+                              .update(s.copyWith(backupFrequency: v));
                         }
                       },
                     ),
@@ -742,19 +1018,23 @@ class _SettingsViewState extends State<SettingsView> {
                       children: [
                         FilledButton.icon(
                           icon: const Icon(Icons.backup_outlined),
-                          label: Text(_backupBusy ? 'Backing up...' : 'Create Backup Now'),
+                          label: Text(_backupBusy
+                              ? 'Backing up...'
+                              : 'Create Local Backup (.nbu)'),
                           onPressed: _backupBusy ? null : () => _runBackup(),
                         ),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.file_upload_outlined),
                           label: const Text('Export All Notes (.nbu)'),
-                          onPressed:
-                              _backupBusy ? null : () => _runBackup(shareAfter: true),
+                          onPressed: _backupBusy
+                              ? null
+                              : () => _runBackup(shareAfter: true),
                         ),
                         OutlinedButton.icon(
                           icon: const Icon(Icons.restore_outlined),
-                          label: const Text('Restore Backup (.nbu)'),
-                          onPressed: _backupBusy ? null : _restoreBackupFromFile,
+                          label: const Text('Restore Local .nbu File'),
+                          onPressed:
+                              _backupBusy ? null : _restoreBackupFromFile,
                         ),
                       ],
                     ),

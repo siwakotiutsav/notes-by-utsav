@@ -6,8 +6,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -28,7 +30,17 @@ class MainActivity : FlutterFragmentActivity() {
 
     private val stylusChannel = "com.utsav.notesbyutsav/stylus"
     private val updaterChannel = "com.utsav.notesbyutsav/updater"
+    private var stylusMethodChannel: MethodChannel? = null
     private var unbufferedStylusEnabled: Boolean = true
+    private var stylusPrimaryButtonDown: Boolean = false
+    private var lastStylusButtonPressMs: Long = 0L
+
+    companion object {
+        // KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY introduced in Android 14 (API 34)
+        private const val KEYCODE_STYLUS_PRIMARY = 308
+        private const val MIN_DOUBLE_PRESS_MS = 65L
+        private const val MAX_DOUBLE_PRESS_MS = 420L
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,8 +49,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, stylusChannel)
-            .setMethodCallHandler { call, result ->
+        stylusMethodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, stylusChannel)
+        stylusMethodChannel?.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "setUnbufferedStylus" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: true
@@ -46,15 +58,10 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(true)
                     }
                     "getDeviceInfo" -> {
-                        result.success(
-                            mapOf(
-                                "manufacturer" to Build.MANUFACTURER,
-                                "model" to Build.MODEL,
-                                "sdkInt" to Build.VERSION.SDK_INT,
-                                "isSamsung" to Build.MANUFACTURER.equals("samsung", ignoreCase = true),
-                                "unbufferedStylusEnabled" to unbufferedStylusEnabled,
-                            )
-                        )
+                        result.success(buildStylusCapabilities())
+                    }
+                    "getStylusCapabilities" -> {
+                        result.success(buildStylusCapabilities())
                     }
                     else -> result.notImplemented()
                 }
@@ -257,7 +264,82 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun buildStylusCapabilities(): Map<String, Any> {
+        val isSamsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        val hasStylusDevice = InputDevice.getDeviceIds().any { id ->
+            val dev = InputDevice.getDevice(id)
+            dev != null && (dev.sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
+        }
+        val hasStylusFeature = packageManager.hasSystemFeature("android.hardware.stylus")
+        val supportsSideButton = hasStylusDevice || hasStylusFeature || isSamsung
+        val summary = if (supportsSideButton) {
+            "Stylus side-button double-press (hover/near-screen via Android BUTTON_STYLUS_PRIMARY) is ready. " +
+                "Away-from-screen Bluetooth Air Actions require Samsung's proprietary S Pen Remote SDK and are not bundled; " +
+                "a 1-tap Pen/Eraser toolbar shortcut is always available as a fallback."
+        } else {
+            "No stylus hardware input device was detected on this Android device. " +
+                "You can still switch between Pen and Eraser using the toolbar quick-toggle button."
+        }
+        return mapOf(
+            "manufacturer" to Build.MANUFACTURER,
+            "model" to Build.MODEL,
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "isSamsung" to isSamsung,
+            "hasStylusHardware" to (hasStylusDevice || hasStylusFeature),
+            "supportsStylusSideButton" to supportsSideButton,
+            "supportsAirActionsSdk" to false,
+            "unbufferedStylusEnabled" to unbufferedStylusEnabled,
+            "capabilitySummary" to summary,
+        )
+    }
+
+    private fun recordStylusButtonPress(source: String) {
+        val now = SystemClock.uptimeMillis()
+        val elapsed = now - lastStylusButtonPressMs
+        if (elapsed in MIN_DOUBLE_PRESS_MS..MAX_DOUBLE_PRESS_MS) {
+            // Reset timer so triple-press doesn't fire twice accidentally
+            lastStylusButtonPressMs = 0L
+            stylusMethodChannel?.invokeMethod(
+                "onStylusDoublePress",
+                mapOf("timestampMs" to now, "source" to source)
+            )
+        } else if (elapsed >= MIN_DOUBLE_PRESS_MS || lastStylusButtonPressMs == 0L) {
+            lastStylusButtonPressMs = now
+        }
+    }
+
+    private fun inspectMotionEventForStylusButton(ev: MotionEvent, source: String) {
+        val isPrimaryDown =
+            (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 ||
+                (ev.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
+                    ev.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY)
+
+        if (isPrimaryDown && !stylusPrimaryButtonDown) {
+            stylusPrimaryButtonDown = true
+            recordStylusButtonPress(source)
+        } else if (!isPrimaryDown && stylusPrimaryButtonDown) {
+            stylusPrimaryButtonDown = false
+        }
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        inspectMotionEventForStylusButton(ev, "generic_motion")
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KEYCODE_STYLUS_PRIMARY &&
+            event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount == 0
+        ) {
+            recordStylusButtonPress("key_event")
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        inspectMotionEventForStylusButton(ev, "touch_motion")
         if (unbufferedStylusEnabled && ev.actionMasked == MotionEvent.ACTION_DOWN) {
             val isStylus = ev.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
                 ev.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER ||

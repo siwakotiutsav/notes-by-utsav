@@ -28,6 +28,7 @@ Zero subscriptions. Zero advertisements. Zero artificial limits. Full ownership 
 
 - [Architecture Overview](docs/architecture.md)
 - [Development Setup & Windows ARM64 Notes](docs/setup.md)
+- [Google Drive Automatic Sync & Backup Setup](docs/google-drive-setup.md)
 - [Firebase & Google Sign-In Configuration](docs/firebase-setup.md)
 - [Installing APK on Samsung Galaxy Tablets](docs/android-installation.md)
 - [Auto-Updates & Versioned Releases](docs/updates-and-releases.md)

@@ -10,6 +10,7 @@ import '../../core/services/settings_service.dart';
 import '../audio/audio_note_service.dart';
 import '../auth/auth_service.dart';
 import '../backup/backup_service.dart';
+import '../drive/google_drive_sync_service.dart';
 import '../notebooks/notebook_covers.dart';
 import '../notebooks/notebook_editor_screen.dart';
 import '../notebooks/notebook_repository.dart';
@@ -60,6 +61,7 @@ class HomeDashboardScreen extends StatefulWidget {
     required this.authController,
     required this.libraryController,
     required this.syncController,
+    required this.driveSyncController,
     required this.backupService,
     required this.audioController,
     required this.onAccountChanged,
@@ -69,6 +71,7 @@ class HomeDashboardScreen extends StatefulWidget {
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
+  final GoogleDriveSyncController driveSyncController;
   final BackupRestoreService backupService;
   final AudioNoteController audioController;
   final Future<void> Function() onAccountChanged;
@@ -126,6 +129,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           notebook: nb,
           library: widget.libraryController,
           settings: widget.settingsController.settings,
+          settingsController: widget.settingsController,
+          driveSyncController: widget.driveSyncController,
           audioController: widget.audioController,
           initialPageIndex: pageIndex,
           onSwitchNotebook: (target, {int pageIndex = 0}) {
@@ -135,6 +140,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   notebook: target,
                   library: widget.libraryController,
                   settings: widget.settingsController.settings,
+                  settingsController: widget.settingsController,
+                  driveSyncController: widget.driveSyncController,
                   audioController: widget.audioController,
                   initialPageIndex: pageIndex,
                   onSwitchNotebook: (next, {int pageIndex = 0}) =>
@@ -470,6 +477,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         widget.libraryController,
         widget.authController,
         widget.syncController,
+        widget.driveSyncController,
         widget.settingsController,
       ]),
       builder: (context, _) {
@@ -648,7 +656,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   }
 
   Widget _buildTopBar({required bool isWide}) {
-    final sync = widget.syncController;
     final lib = widget.libraryController;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -684,48 +691,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          // Sync status chip
-          Tooltip(
-            message: sync.statusMessage,
-            child: ActionChip(
-              avatar: sync.isSyncing
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      lib.conflicts.isNotEmpty
-                          ? Icons.warning_amber_rounded
-                          : (widget.authController.isSignedIn
-                              ? Icons.cloud_done_outlined
-                              : Icons.cloud_off_outlined),
-                      size: 16,
-                    ),
-              label: Text(
-                isWide
-                    ? (sync.isSyncing
-                        ? 'Syncing...'
-                        : (lib.conflicts.isNotEmpty
-                            ? '${lib.conflicts.length} Conflict'
-                            : (widget.authController.isSignedIn
-                                ? 'Cloud Sync'
-                                : 'Offline')))
-                    : '',
-              ),
-              onPressed: () async {
-                final res = await sync.syncNow(
-                  ownerUid: widget.authController.activeOwnerUid,
-                  consentGranted: widget.settingsController.settings.cloudConsentGranted,
-                );
-                await lib.refreshAll();
-                if (mounted) {
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(SnackBar(content: Text(res.message)));
-                }
-              },
-            ),
-          ),
+          // Unobtrusive Google Drive Cloud Status Pill (all 6 required states)
+          _buildCloudStatusChip(isWide: isWide),
           if (isWide) ...[
             const SizedBox(width: 8),
             Tooltip(
@@ -739,6 +706,70 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildCloudStatusChip({required bool isWide}) {
+    final drive = widget.driveSyncController;
+    final lib = widget.libraryController;
+    final state = drive.badgeState;
+
+    IconData icon;
+    Color? tint;
+    switch (state) {
+      case CloudSyncBadgeState.savedLocally:
+        icon = Icons.save_outlined;
+        tint = null;
+        break;
+      case CloudSyncBadgeState.syncing:
+        icon = Icons.sync_rounded;
+        tint = Theme.of(context).colorScheme.primary;
+        break;
+      case CloudSyncBadgeState.synced:
+        icon = Icons.cloud_done_outlined;
+        tint = Colors.green.shade700;
+        break;
+      case CloudSyncBadgeState.offline:
+        icon = Icons.cloud_off_outlined;
+        tint = Colors.orange.shade700;
+        break;
+      case CloudSyncBadgeState.syncFailed:
+        icon = Icons.cloud_off_rounded;
+        tint = Theme.of(context).colorScheme.error;
+        break;
+      case CloudSyncBadgeState.conflictDetected:
+        icon = Icons.warning_amber_rounded;
+        tint = Theme.of(context).colorScheme.error;
+        break;
+    }
+
+    return Tooltip(
+      message: drive.statusDetail,
+      child: ActionChip(
+        avatar: drive.isSyncing
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(icon, size: 16, color: tint),
+        label: Text(
+          isWide ? state.label : '',
+          style: TextStyle(fontSize: 12, color: tint, fontWeight: FontWeight.w600),
+        ),
+        onPressed: () async {
+          if (!drive.isConnected) {
+            setState(() => _section = DashboardSection.settings);
+            return;
+          }
+          final res = await drive.syncNow(ownerUid: lib.ownerUid);
+          await lib.refreshAll();
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(res.message)));
+          }
+        },
       ),
     );
   }
@@ -771,6 +802,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           authController: widget.authController,
           libraryController: widget.libraryController,
           syncController: widget.syncController,
+          driveSyncController: widget.driveSyncController,
           backupService: widget.backupService,
           onAccountChanged: widget.onAccountChanged,
         );

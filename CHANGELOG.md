@@ -2,6 +2,15 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [1.1.1] - 2026-12-20
+
+### Added
+- **Real-Time GoodNotes-Style Zoom Writing Sync**: Shared live vector stroke `ValueNotifier` synchronizes every S Pen point instantaneously between the magnified Zoom Writing Window and the original notebook page above in the exact same document coordinate space — zero duplicate strokes, zero lag.
+- **Remembered Zoom Magnification & Enhanced Zoom Controls**: Adjustable magnification (`1.5×`–`4.5×`) persisted in user preferences, 2-finger panning inside the zoom window, reset zoom button, and configurable automatic vs. manual right-margin advancement.
+- **Samsung S Pen Button Double-Press Shortcut**: Native Android `BUTTON_STYLUS_PRIMARY` & `KEYCODE_STYLUS_BUTTON_PRIMARY` double-press detection in `MainActivity.kt` with bounce filtering, toggling Pen ↔ Eraser while preserving exact pen type, color, thickness, opacity, pressure, and smoothing across Normal, Zoom Writing, and PDF annotation modes. Includes **Settings → Writing & S Pen → S Pen Double-Press Action**, honest hardware capability detection, and a 1-tap Pen/Eraser toolbar fallback button.
+- **Local-First Google Drive Automatic Sync & Backup**: Direct Google Drive REST API v3 synchronization using minimal `drive.file` scope (`Notes by Utsav/` folder — no Firebase Cloud Storage required), debounced settled incremental uploads, app-resume & reconnect sync, storage quota readout, multi-device conflict detection/resolution, and SHA-256 verified `.nbu` Drive backup & restore.
+- **6-State Cloud Status Indicator**: Clean unobtrusive badge displaying `Saved locally`, `Syncing`, `Synced`, `Offline`, `Sync failed`, or `Conflict detected`.
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

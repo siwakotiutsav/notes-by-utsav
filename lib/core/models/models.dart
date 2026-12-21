@@ -157,6 +157,20 @@ enum BackupFrequency {
       );
 }
 
+enum SPenDoublePressAction {
+  togglePenEraser('Toggle Pen / Eraser'),
+  disabled('Disabled');
+
+  const SPenDoublePressAction(this.label);
+  final String label;
+
+  static SPenDoublePressAction fromName(String? name) =>
+      SPenDoublePressAction.values.firstWhere(
+        (e) => e.name == name,
+        orElse: () => SPenDoublePressAction.togglePenEraser,
+      );
+}
+
 enum SyncStatus {
   synced,
   pending,
@@ -314,6 +328,10 @@ class AppSettings {
     this.aiApiKey = '',
     this.aiModelName = '',
     this.favoritePens = const [],
+    this.sPenDoublePressAction = SPenDoublePressAction.togglePenEraser,
+    this.zoomWritingMagnification = 2.5,
+    this.zoomWritingAutoAdvance = true,
+    this.googleDriveSyncEnabled = false,
   });
 
   final ThemeMode themeMode;
@@ -340,6 +358,10 @@ class AppSettings {
   final String aiApiKey;
   final String aiModelName;
   final List<PenPreset> favoritePens;
+  final SPenDoublePressAction sPenDoublePressAction;
+  final double zoomWritingMagnification;
+  final bool zoomWritingAutoAdvance;
+  final bool googleDriveSyncEnabled;
 
   List<PenPreset> get effectiveFavoritePens =>
       favoritePens.isEmpty ? PenPreset.defaults() : favoritePens;
@@ -369,6 +391,10 @@ class AppSettings {
     String? aiApiKey,
     String? aiModelName,
     List<PenPreset>? favoritePens,
+    SPenDoublePressAction? sPenDoublePressAction,
+    double? zoomWritingMagnification,
+    bool? zoomWritingAutoAdvance,
+    bool? googleDriveSyncEnabled,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -397,6 +423,14 @@ class AppSettings {
       aiApiKey: aiApiKey ?? this.aiApiKey,
       aiModelName: aiModelName ?? this.aiModelName,
       favoritePens: favoritePens ?? this.favoritePens,
+      sPenDoublePressAction:
+          sPenDoublePressAction ?? this.sPenDoublePressAction,
+      zoomWritingMagnification:
+          zoomWritingMagnification ?? this.zoomWritingMagnification,
+      zoomWritingAutoAdvance:
+          zoomWritingAutoAdvance ?? this.zoomWritingAutoAdvance,
+      googleDriveSyncEnabled:
+          googleDriveSyncEnabled ?? this.googleDriveSyncEnabled,
     );
   }
 
@@ -425,6 +459,10 @@ class AppSettings {
         if (includeSecrets) 'aiApiKey': aiApiKey,
         'aiModelName': aiModelName,
         'favoritePens': effectiveFavoritePens.map((e) => e.toJson()).toList(),
+        'sPenDoublePressAction': sPenDoublePressAction.name,
+        'zoomWritingMagnification': zoomWritingMagnification,
+        'zoomWritingAutoAdvance': zoomWritingAutoAdvance,
+        'googleDriveSyncEnabled': googleDriveSyncEnabled,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -467,6 +505,12 @@ class AppSettings {
               ?.map((e) => PenPreset.fromJson(Map<String, dynamic>.from(e as Map)))
               .toList() ??
           PenPreset.defaults(),
+      sPenDoublePressAction: SPenDoublePressAction.fromName(
+          json['sPenDoublePressAction'] as String?),
+      zoomWritingMagnification:
+          (json['zoomWritingMagnification'] as num?)?.toDouble() ?? 2.5,
+      zoomWritingAutoAdvance: json['zoomWritingAutoAdvance'] as bool? ?? true,
+      googleDriveSyncEnabled: json['googleDriveSyncEnabled'] as bool? ?? false,
     );
   }
 }

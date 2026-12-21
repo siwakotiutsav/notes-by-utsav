@@ -10,6 +10,7 @@ import 'features/auth/auth_service.dart';
 import 'features/auth/welcome_screen.dart';
 import 'features/backup/backup_service.dart';
 import 'features/dashboard/home_dashboard_screen.dart';
+import 'features/drive/google_drive_sync_service.dart';
 import 'features/notebooks/notebook_repository.dart';
 import 'features/sync/cloud_sync_service.dart';
 import 'firebase_options.dart';
@@ -39,6 +40,15 @@ Future<void> main() async {
   await syncController.refreshPendingCount(authController.activeOwnerUid);
 
   final backupService = BackupRestoreService(db: db);
+  final driveSyncController = GoogleDriveSyncController(
+    db: db,
+    backupService: backupService,
+  );
+  await driveSyncController.initialize(
+    activeOwnerProvider: () => libraryController.ownerUid,
+    syncEnabledProvider: () => settingsController.settings.googleDriveSyncEnabled,
+  );
+
   final audioController = AudioNoteController(db: db);
 
   runApp(NotesByUtsavApp(
@@ -46,6 +56,7 @@ Future<void> main() async {
     authController: authController,
     libraryController: libraryController,
     syncController: syncController,
+    driveSyncController: driveSyncController,
     backupService: backupService,
     audioController: audioController,
   ));
@@ -58,6 +69,7 @@ class NotesByUtsavApp extends StatefulWidget {
     required this.authController,
     required this.libraryController,
     required this.syncController,
+    required this.driveSyncController,
     required this.backupService,
     required this.audioController,
   });
@@ -66,6 +78,7 @@ class NotesByUtsavApp extends StatefulWidget {
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
+  final GoogleDriveSyncController driveSyncController;
   final BackupRestoreService backupService;
   final AudioNoteController audioController;
 
@@ -73,15 +86,30 @@ class NotesByUtsavApp extends StatefulWidget {
   State<NotesByUtsavApp> createState() => _NotesByUtsavAppState();
 }
 
-class _NotesByUtsavAppState extends State<NotesByUtsavApp> {
+class _NotesByUtsavAppState extends State<NotesByUtsavApp>
+    with WidgetsBindingObserver {
   bool _unlocked = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.settingsController.settings.appLockEnabled) {
       _unlocked = false;
       _authenticateLock();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.driveSyncController.onAppResumed();
     }
   }
 
@@ -102,6 +130,8 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp> {
         .setActiveOwner(widget.authController.activeOwnerUid);
     await widget.syncController
         .refreshPendingCount(widget.authController.activeOwnerUid);
+    await widget.driveSyncController
+        .refreshPendingCount(widget.libraryController.ownerUid);
   }
 
   @override
@@ -161,6 +191,7 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp> {
                       authController: widget.authController,
                       libraryController: widget.libraryController,
                       syncController: widget.syncController,
+                      driveSyncController: widget.driveSyncController,
                       backupService: widget.backupService,
                       audioController: widget.audioController,
                       onAccountChanged: _handleAccountSwitch,
