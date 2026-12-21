@@ -122,7 +122,7 @@ void main() {
       await tester.runAsync(() async {
         tmpDir = await Directory.systemTemp.createTemp('nbu_v120_kb_widget_');
         db = AppDatabase(
-          factory: databaseFactoryFfi,
+          factory: databaseFactoryFfiNoIsolate,
           customPath: p.join(tmpDir.path, 'kb_test.db'),
         );
         library = LibraryController(db: db);
@@ -163,12 +163,15 @@ void main() {
         ),
       );
 
-      // Let async SQLite page load complete in real async zone, then pump frames.
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
+      // Wait until NotebookEditorScreen finishes loading pages from SQLite.
       final toggleFinder = find.byKey(const ValueKey('soft_keyboard_toggle_btn'));
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        if (toggleFinder.evaluate().isNotEmpty) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
       expect(toggleFinder, findsOneWidget);
 
       // Initially soft keyboard is allowed: standard keyboard icon, no "KB Off" badge.
