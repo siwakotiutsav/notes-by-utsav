@@ -335,9 +335,12 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     if (_isStylus(event) || event.kind == PointerDeviceKind.mouse) {
       return true;
     }
+    if (event.kind == PointerDeviceKind.touch && widget.palmRejectionStylusOnly) {
+      // Strict stylus-only mode: touch NEVER starts, extends, or ends a stroke.
+      return false;
+    }
     if (widget.isMultitouchNavigating) return false;
-    // Palm rejection: ignore finger/palm touches when stylus-only mode is enabled.
-    return !widget.palmRejectionStylusOnly;
+    return true;
   }
 
   double _normalizePressure(PointerEvent event) {
@@ -467,6 +470,10 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerMove(PointerMoveEvent event) {
+    if (event.kind == PointerDeviceKind.touch && widget.palmRejectionStylusOnly) {
+      cancelActiveTouchStroke();
+      return;
+    }
     if (event.pointer != _activePointerId) return;
     if (widget.isMultitouchNavigating && _activePointerKind == PointerDeviceKind.touch) {
       cancelActiveTouchStroke();
@@ -554,6 +561,10 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerUp(PointerEvent event) {
+    if (event.kind == PointerDeviceKind.touch && widget.palmRejectionStylusOnly) {
+      cancelActiveTouchStroke();
+      return;
+    }
     if (event.pointer != _activePointerId) return;
     _holdTimer?.cancel();
     _activePointerId = null;
@@ -690,8 +701,8 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
           // 4. Ultra-Low-Latency Active Stroke Layer (zero setState during stylus move!)
           Positioned.fill(
             child: Listener(
-              behavior: (widget.activeTool == CanvasTool.pan &&
-                      !widget.palmRejectionStylusOnly)
+              behavior: (widget.palmRejectionStylusOnly ||
+                      widget.activeTool == CanvasTool.pan)
                   ? HitTestBehavior.translucent
                   : HitTestBehavior.opaque,
               onPointerDown: _onPointerDown,

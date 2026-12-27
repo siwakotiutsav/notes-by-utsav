@@ -333,6 +333,8 @@ class AppSettings {
     this.zoomWritingAutoAdvance = true,
     this.googleDriveSyncEnabled = false,
     this.softKeyboardSuppressed = false,
+    this.isZoomLocked = false,
+    this.lockedScale = 1.0,
   });
 
   final ThemeMode themeMode;
@@ -364,6 +366,8 @@ class AppSettings {
   final bool zoomWritingAutoAdvance;
   final bool googleDriveSyncEnabled;
   final bool softKeyboardSuppressed;
+  final bool isZoomLocked;
+  final double lockedScale;
 
   List<PenPreset> get effectiveFavoritePens =>
       favoritePens.isEmpty ? PenPreset.defaults() : favoritePens;
@@ -398,6 +402,8 @@ class AppSettings {
     bool? zoomWritingAutoAdvance,
     bool? googleDriveSyncEnabled,
     bool? softKeyboardSuppressed,
+    bool? isZoomLocked,
+    double? lockedScale,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -436,6 +442,8 @@ class AppSettings {
           googleDriveSyncEnabled ?? this.googleDriveSyncEnabled,
       softKeyboardSuppressed:
           softKeyboardSuppressed ?? this.softKeyboardSuppressed,
+      isZoomLocked: isZoomLocked ?? this.isZoomLocked,
+      lockedScale: lockedScale ?? this.lockedScale,
     );
   }
 
@@ -469,6 +477,8 @@ class AppSettings {
         'zoomWritingAutoAdvance': zoomWritingAutoAdvance,
         'googleDriveSyncEnabled': googleDriveSyncEnabled,
         'softKeyboardSuppressed': softKeyboardSuppressed,
+        'isZoomLocked': isZoomLocked,
+        'lockedScale': lockedScale,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -518,6 +528,9 @@ class AppSettings {
       zoomWritingAutoAdvance: json['zoomWritingAutoAdvance'] as bool? ?? true,
       googleDriveSyncEnabled: json['googleDriveSyncEnabled'] as bool? ?? false,
       softKeyboardSuppressed: json['softKeyboardSuppressed'] as bool? ?? false,
+      isZoomLocked: json['isZoomLocked'] as bool? ?? false,
+      lockedScale:
+          ((json['lockedScale'] as num?)?.toDouble() ?? 1.0).clamp(0.25, 5.0),
     );
   }
 }

@@ -2,6 +2,13 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [1.2.1] - 2026-12-27
+
+### Added & Improved
+- **Strict S Pen Writing + One-Finger Panning**: In stylus-only / palm-rejection mode, `PointerDeviceKind.touch` never starts, extends, or ends a stroke — single-finger drags smoothly pan the page while `PointerDeviceKind.stylus` and `PointerDeviceKind.invertedStylus` write and erase without gesture-arena conflicts. Two-finger pinch-to-zoom remains active whenever zoom is unlocked.
+- **Lock Zoom Toggle & Quick Zoom Presets**: Added a Lock Zoom toggle button (`Icons.lock` / `Icons.lock_open`) and quick zoom preset menu (`100%`, `150%`, `200%`, `500% (Max)`, plus `Fit Page`) directly in the editor toolbar next to the zoom percentage indicator. While locked, pinch gestures and double-taps cannot alter the scale factor while one-finger panning continues to work; selecting a preset updates both current scale and `lockedScale`. Both `isZoomLocked` and `lockedScale` persist across sessions.
+- **Built-In Template & Planner Layout Fixes**: Standardized `PaperBackgroundPainter` onto a unified proportional page-coordinate system with safe outer margins, measured/centered labels with overflow ellipsis, aligned header bands, evenly distributed rows/columns, and dedicated structured layouts for all 40 built-in templates so every sheet scales cleanly across A4, A5, Letter, Legal, landscape spreads, thumbnail previews, and `100%`–`500%` zoom.
+
 ## [1.2.0] - 2026-12-21
 
 ### Added

@@ -154,6 +154,13 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     _zoomWritingAutoAdvance = widget.settings.zoomWritingAutoAdvance;
     _softKeyboardSuppressed = widget.softKeyboardController?.isSuppressed ??
         widget.settings.softKeyboardSuppressed;
+    final initialSettings = widget.settingsController?.settings ?? widget.settings;
+    if (initialSettings.isZoomLocked) {
+      _zoomController.setZoomLocked(
+        true,
+        scale: initialSettings.lockedScale,
+      );
+    }
     _currentPageIndex = widget.initialPageIndex;
     _horizontalPageCtrl = PageController(initialPage: _currentPageIndex);
     widget.library.registerOpenTab(_notebook.id);
@@ -364,7 +371,57 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     _zoomController.fitToPage(
       _lastViewportSize,
       Size(page.width, page.height),
+      force: true,
     );
+    if (_zoomController.isZoomLocked) {
+      _persistZoomLockState(true, _zoomController.lockedScale);
+    }
+  }
+
+  Future<void> _applyZoomPreset(double targetScale) async {
+    final page = _currentPage;
+    _zoomController.setZoomPreset(
+      targetScale,
+      viewportSize: _lastViewportSize.isEmpty ? null : _lastViewportSize,
+      contentSize: page == null ? null : Size(page.width, page.height),
+    );
+    if (_zoomController.isZoomLocked) {
+      await _persistZoomLockState(true, _zoomController.lockedScale);
+    }
+    _showBriefBanner('Zoom set to ${(targetScale * 100).round()}%');
+  }
+
+  Future<void> _toggleZoomLock() async {
+    final nextLocked = !_zoomController.isZoomLocked;
+    final nextScale = _zoomController.scale;
+    _zoomController.setZoomLocked(nextLocked, scale: nextScale);
+    await _persistZoomLockState(nextLocked, _zoomController.lockedScale);
+    _showBriefBanner(
+      nextLocked
+          ? 'Zoom Locked at ${(_zoomController.lockedScale * 100).round()}%'
+          : 'Zoom Unlocked',
+    );
+  }
+
+  Future<void> _persistZoomLockState(bool isLocked, double scale) async {
+    final sc = widget.settingsController;
+    if (sc != null) {
+      await sc.update(
+        sc.settings.copyWith(
+          isZoomLocked: isLocked,
+          lockedScale: scale.clamp(0.25, 5.0),
+        ),
+      );
+    }
+  }
+
+  void _showBriefBanner(String text) {
+    if (!mounted) return;
+    setState(() => _stylusBannerText = text);
+    _stylusBannerTimer?.cancel();
+    _stylusBannerTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _stylusBannerText = null);
+    });
   }
 
   Future<void> _goToPage(int index) async {
@@ -1091,26 +1148,94 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 ],
               ),
               actions: [
-                // Live Zoom Percentage Pill with 1-tap Fit-Page reset
+                // Quick Zoom Preset Selector (100%, 150%, 200%, 500%) + Lock Zoom Toggle
                 if (_scrollMode == PageScrollDirection.singleZoomable)
                   ValueListenableBuilder<ZoomTransformState>(
                     valueListenable: _zoomController,
-                    builder: (_, z, __) => Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: const Icon(Icons.fit_screen_rounded, size: 15),
-                        label: Text(
-                          '${(z.scale * 100).round()}%',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                    builder: (_, z, __) {
+                      final locked = _zoomController.isZoomLocked;
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PopupMenuButton<double>(
+                            key: const ValueKey('zoom_preset_menu_btn'),
+                            tooltip: 'Quick Zoom Presets (100%, 150%, 200%, 500%)',
+                            onSelected: (value) {
+                              if (value < 0) {
+                                _resetZoomToFit();
+                              } else {
+                                _applyZoomPreset(value);
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              for (final preset in ZoomViewportController.zoomPresets)
+                                CheckedPopupMenuItem<double>(
+                                  value: preset,
+                                  checked: (z.scale - preset).abs() < 0.02,
+                                  child: Text(
+                                    preset == 5.0
+                                        ? '500% (Max)'
+                                        : '${(preset * 100).round()}%',
+                                    style: const TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              const PopupMenuDivider(),
+                              const PopupMenuItem<double>(
+                                value: -1,
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.fit_screen_rounded, size: 18),
+                                    SizedBox(width: 8),
+                                    Text('Fit Page'),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              child: Chip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: Icon(
+                                  locked
+                                      ? Icons.lock_rounded
+                                      : Icons.fit_screen_rounded,
+                                  size: 14,
+                                  color: locked ? const Color(0xFFB5761A) : null,
+                                ),
+                                backgroundColor: locked
+                                    ? const Color(0xFFE2A44D).withValues(alpha: 0.22)
+                                    : null,
+                                side: locked
+                                    ? const BorderSide(color: Color(0xFFE2A44D))
+                                    : null,
+                                label: Text(
+                                  '${(z.scale * 100).round()}%',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: locked ? const Color(0xFFB5761A) : null,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                        tooltip: 'Tap to Reset Zoom (Fit Page)',
-                        onPressed: _resetZoomToFit,
-                      ),
-                    ),
+                          IconButton(
+                            key: const ValueKey('zoom_lock_toggle_btn'),
+                            tooltip: locked
+                                ? 'Zoom Locked at ${(_zoomController.lockedScale * 100).round()}% — Tap to unlock'
+                                : 'Lock Zoom (allows panning, blocks pinch rescale)',
+                            icon: Icon(
+                              locked
+                                  ? Icons.lock_rounded
+                                  : Icons.lock_open_rounded,
+                              size: 20,
+                              color: locked ? const Color(0xFFB5761A) : null,
+                            ),
+                            onPressed: _toggleZoomLock,
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 IconButton(
                   tooltip: 'Undo',
@@ -1409,8 +1534,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
             builder: (context, constraints) => ZoomablePageViewport(
               controller: _zoomController,
               contentSize: Size(pg.width, pg.height),
-              singleFingerPanEnabled:
-                  _activeTool == CanvasTool.pan || widget.settings.palmRejectionStylusOnly,
+              singleFingerPanEnabled: _activeTool == CanvasTool.pan ||
+                  (widget.settingsController?.settings ?? widget.settings)
+                      .palmRejectionStylusOnly,
               onMultitouchGestureStart: () {
                 setState(() => _isMultitouchNavigating = true);
                 _canvasKey.currentState?.cancelActiveTouchStroke();
@@ -1431,8 +1557,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         return ZoomablePageViewport(
           controller: _zoomController,
           contentSize: Size(activePage.width, activePage.height),
-          singleFingerPanEnabled:
-              _activeTool == CanvasTool.pan || widget.settings.palmRejectionStylusOnly,
+          singleFingerPanEnabled: _activeTool == CanvasTool.pan ||
+              (widget.settingsController?.settings ?? widget.settings)
+                  .palmRejectionStylusOnly,
           onMultitouchGestureStart: () {
             setState(() => _isMultitouchNavigating = true);
             _canvasKey.currentState?.cancelActiveTouchStroke();
@@ -1484,7 +1611,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           penOpacity: _penOpacity,
           pressureResponse: _pressureResponse,
           smoothing: _smoothing,
-          palmRejectionStylusOnly: widget.settings.palmRejectionStylusOnly,
+          palmRejectionStylusOnly:
+              (widget.settingsController?.settings ?? widget.settings)
+                  .palmRejectionStylusOnly,
           autoShapeHoldEnabled: widget.settings.autoShapeHoldEnabled,
           selectedShapeType: _shapeType,
           lineStyle: _lineStyle,

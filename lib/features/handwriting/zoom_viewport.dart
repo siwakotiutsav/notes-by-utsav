@@ -42,17 +42,80 @@ class ZoomViewportController extends ValueNotifier<ZoomTransformState> {
     this.minScale = 0.25,
     this.maxScale = 5.0,
     ZoomTransformState initial = const ZoomTransformState(),
-  }) : super(initial);
+    bool isZoomLocked = false,
+    double? lockedScale,
+  })  : _isZoomLocked = isZoomLocked,
+        _lockedScale = (lockedScale ?? initial.scale).clamp(minScale, maxScale),
+        super(isZoomLocked
+            ? ZoomTransformState(
+                scale: (lockedScale ?? initial.scale).clamp(minScale, maxScale),
+                offset: initial.offset,
+              )
+            : initial);
+
+  /// Standard quick zoom preset factors (100%, 150%, 200%, 500%).
+  static const List<double> zoomPresets = [1.0, 1.5, 2.0, 5.0];
 
   final double minScale;
   final double maxScale;
 
+  bool _isZoomLocked;
+  double _lockedScale;
+
+  bool get isZoomLocked => _isZoomLocked;
+  double get lockedScale => _lockedScale;
   double get scale => value.scale;
   Offset get offset => value.offset;
   int get zoomPercent => (value.scale * 100).round();
 
+  /// Locks or unlocks the zoom scale component while preserving panning.
+  void setZoomLocked(bool locked, {double? scale}) {
+    _isZoomLocked = locked;
+    if (scale != null) {
+      _lockedScale = scale.clamp(minScale, maxScale);
+    } else if (locked) {
+      _lockedScale = value.scale.clamp(minScale, maxScale);
+    }
+    if (locked && (value.scale - _lockedScale).abs() > 0.0001) {
+      value = ZoomTransformState(scale: _lockedScale, offset: value.offset);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// Jumps immediately to a zoom preset (e.g., 1.0, 1.5, 2.0, 5.0).
+  /// If zoom is currently locked, [_lockedScale] is updated to match.
+  void setZoomPreset(
+    double targetScale, {
+    Offset? focalPoint,
+    Size? viewportSize,
+    Size? contentSize,
+  }) {
+    final nextScale = targetScale.clamp(minScale, maxScale);
+    if (_isZoomLocked) {
+      _lockedScale = nextScale;
+    }
+    final current = value;
+    final anchor = focalPoint ??
+        (viewportSize != null && !viewportSize.isEmpty
+            ? Offset(viewportSize.width * 0.5, viewportSize.height * 0.5)
+            : Offset.zero);
+    final appliedRatio = nextScale / current.scale;
+    final rawOffset = Offset(
+      anchor.dx - (anchor.dx - current.offset.dx) * appliedRatio,
+      anchor.dy - (anchor.dy - current.offset.dy) * appliedRatio,
+    );
+    value = ZoomTransformState(
+      scale: nextScale,
+      offset: _clampOffset(rawOffset, nextScale, viewportSize, contentSize),
+    );
+  }
+
   /// Applies a pinch zoom and/or pan around [focalPoint] in viewport coordinates,
   /// keeping the content point beneath the user's fingers anchored accurately.
+  ///
+  /// When [isZoomLocked] is true, the scale stays frozen at [lockedScale] while
+  /// panning continues to work smoothly.
   void applyPinchAndPan({
     required double scaleFactor,
     required Offset focalPoint,
@@ -61,6 +124,18 @@ class ZoomViewportController extends ValueNotifier<ZoomTransformState> {
     Size? contentSize,
   }) {
     final current = value;
+    if (_isZoomLocked) {
+      final frozenScale = _lockedScale;
+      final nextOffset = _clampOffset(
+        current.offset + panDelta,
+        frozenScale,
+        viewportSize,
+        contentSize,
+      );
+      value = ZoomTransformState(scale: frozenScale, offset: nextOffset);
+      return;
+    }
+
     final nextScale = (current.scale * scaleFactor).clamp(minScale, maxScale);
     final appliedRatio = nextScale / current.scale;
 
@@ -119,12 +194,14 @@ class ZoomViewportController extends ValueNotifier<ZoomTransformState> {
   }
 
   /// Computes target transform for double-tap zoom (toggles between fit-page and 2.25x).
+  /// Respects [isZoomLocked] so accidental taps cannot rescale a locked page.
   ZoomTransformState computeDoubleTapTarget({
     required Offset focalPoint,
     required Size viewportSize,
     required Size contentSize,
     double zoomedScale = 2.25,
   }) {
+    if (_isZoomLocked) return value;
     final fit = computeFitToPage(viewportSize, contentSize);
     if ((value.scale - fit.scale).abs() > 0.25 || value.scale >= zoomedScale * 0.9) {
       return fit;
@@ -142,11 +219,32 @@ class ZoomViewportController extends ValueNotifier<ZoomTransformState> {
   }
 
   void setTransform(ZoomTransformState next) {
+    if (_isZoomLocked) {
+      value = ZoomTransformState(scale: _lockedScale, offset: next.offset);
+      return;
+    }
     value = next;
   }
 
-  void fitToPage(Size viewportSize, Size contentSize) {
-    value = computeFitToPage(viewportSize, contentSize);
+  void fitToPage(
+    Size viewportSize,
+    Size contentSize, {
+    bool force = false,
+  }) {
+    final fit = computeFitToPage(viewportSize, contentSize);
+    if (_isZoomLocked && !force) {
+      final scaledW = contentSize.width * _lockedScale;
+      final dx = (viewportSize.width - scaledW) * 0.5;
+      value = ZoomTransformState(
+        scale: _lockedScale,
+        offset: _clampOffset(Offset(dx, 24.0), _lockedScale, viewportSize, contentSize),
+      );
+      return;
+    }
+    if (_isZoomLocked && force) {
+      _lockedScale = fit.scale;
+    }
+    value = fit;
   }
 
   Offset _clampOffset(
@@ -385,6 +483,11 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
         (pos - _lastFingerTapPos!).distance < 36.0) {
       _lastFingerTapTime = null;
       _lastFingerTapPos = null;
+      if (widget.controller.isZoomLocked) {
+        _lastFingerTapTime = null;
+        _lastFingerTapPos = null;
+        return;
+      }
       final target = widget.controller.computeDoubleTapTarget(
         focalPoint: pos,
         viewportSize: _viewportSize,
