@@ -921,7 +921,9 @@ class PaperBackgroundPainter extends CustomPainter {
     Paint fillPaint,
     Paint borderPaint,
   ) {
-    final bandH = (24.0 * l.u).clamp(8.5, math.min(30.0, box.height * 0.42));
+    final bandH = (24.0 * l.u)
+        .clamp(8.5, math.min(30.0, box.height * 0.42))
+        .toDouble();
     final bandRect = Rect.fromLTWH(box.left, box.top, box.width, bandH);
     canvas.drawRRect(
       RRect.fromRectAndCorners(
