@@ -14,6 +14,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 StrokeModel _strokeFromOffsets(String id, List<Offset> pts) {
   return StrokeModel(
     id: id,
+    penType: PenType.ballpoint,
+    colorValue: 0xFF1A2347,
+    width: 2.5,
     points: [
       for (int i = 0; i < pts.length; i++)
         StrokePoint(x: pts[i].dx, y: pts[i].dy, timestampMs: (i + 1) * 10),

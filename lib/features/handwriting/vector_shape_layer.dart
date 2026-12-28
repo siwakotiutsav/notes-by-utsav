@@ -166,8 +166,12 @@ class SelectedVectorShapeOverlay extends StatelessWidget {
   ];
 
   void _translate(Offset delta) {
-    final nextX = (shape.x + delta.dx).clamp(0.0, math.max(0.0, canvasWidth - shape.width));
-    final nextY = (shape.y + delta.dy).clamp(0.0, math.max(0.0, canvasHeight - shape.height));
+    final nextX = (shape.x + delta.dx)
+        .clamp(0.0, math.max(0.0, canvasWidth - shape.width))
+        .toDouble();
+    final nextY = (shape.y + delta.dy)
+        .clamp(0.0, math.max(0.0, canvasHeight - shape.height))
+        .toDouble();
     final actualDx = nextX - shape.x;
     final actualDy = nextY - shape.y;
     onUpdate(shape.copyWith(
@@ -238,10 +242,13 @@ class SelectedVectorShapeOverlay extends StatelessWidget {
     const handleSize = 14.0;
     const half = handleSize / 2;
 
-    final styleBarTop = rect.top > 76
-        ? rect.top - 64
-        : math.min(canvasHeight - 56, rect.bottom + 14);
-    final styleBarLeft = rect.left.clamp(8.0, math.max(8.0, canvasWidth - 460));
+    final styleBarTop = (rect.top > 76
+            ? rect.top - 64
+            : math.min(canvasHeight - 56, rect.bottom + 14))
+        .toDouble();
+    final styleBarLeft = rect.left
+        .clamp(8.0, math.max(8.0, canvasWidth - 460))
+        .toDouble();
 
     return Stack(
       clipBehavior: Clip.none,

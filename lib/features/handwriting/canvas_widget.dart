@@ -753,24 +753,6 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       return;
     }
 
-    // Tapping an existing vector shape in Lasso or Shape tool selects it for manipulation.
-    if (widget.activeTool == CanvasTool.lasso ||
-        widget.activeTool == CanvasTool.shape) {
-      final hit = _hitTestShape(pos);
-      if (hit != null) {
-        setState(() {
-          _selectedShapeId = hit.id;
-          _selectedStrokeIds = {};
-        });
-        _activePointerId = null;
-        _activePointerKind = null;
-        return;
-      }
-    }
-    if (_selectedShapeId != null) {
-      setState(() => _selectedShapeId = null);
-    }
-
     if (widget.activeTool == CanvasTool.lasso) {
       if (_dragSelectionStart != null) {
         _dragSelectionStart = null;
