@@ -1,7 +1,7 @@
 name: notes_by_utsav
 description: Notes by Utsav — Premium Android tablet handwritten note-taking application with S Pen optimization, PDF annotation, 40+ templates, planners, infinite whiteboard, and local-first cloud synchronization.
 publish_to: 'none'
-version: 2.0.0+7
+version: 2.1.0+8
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -22,6 +22,9 @@ dependencies:
   archive: ^3.6.1
   http: ^1.2.2
   connectivity_plus: ^6.1.1
+  bonsoir: ^5.1.10
+  shelf: ^1.4.2
+  shelf_router: ^1.1.4
 
   # Firebase & Google Authentication
   firebase_core: ^3.8.1

@@ -88,6 +88,7 @@ enum ShapeType {
   none,
   line,
   circle,
+  ellipse,
   rectangle,
   triangle,
   arrow;
@@ -338,6 +339,7 @@ class AppSettings {
     this.syncFolderUri = '',
     this.syncFolderName = '',
     this.syncFolderProvider = '',
+    this.wifiAutoSyncEnabled = true,
     this.settingsSchemaVersion = 2,
   });
 
@@ -375,6 +377,7 @@ class AppSettings {
   final String syncFolderUri;
   final String syncFolderName;
   final String syncFolderProvider;
+  final bool wifiAutoSyncEnabled;
   final int settingsSchemaVersion;
 
   List<PenPreset> get effectiveFavoritePens =>
@@ -415,6 +418,7 @@ class AppSettings {
     String? syncFolderUri,
     String? syncFolderName,
     String? syncFolderProvider,
+    bool? wifiAutoSyncEnabled,
     int? settingsSchemaVersion,
   }) {
     return AppSettings(
@@ -459,6 +463,7 @@ class AppSettings {
       syncFolderUri: syncFolderUri ?? this.syncFolderUri,
       syncFolderName: syncFolderName ?? this.syncFolderName,
       syncFolderProvider: syncFolderProvider ?? this.syncFolderProvider,
+      wifiAutoSyncEnabled: wifiAutoSyncEnabled ?? this.wifiAutoSyncEnabled,
       settingsSchemaVersion:
           settingsSchemaVersion ?? this.settingsSchemaVersion,
     );
@@ -499,6 +504,7 @@ class AppSettings {
         'syncFolderUri': syncFolderUri,
         'syncFolderName': syncFolderName,
         'syncFolderProvider': syncFolderProvider,
+        'wifiAutoSyncEnabled': wifiAutoSyncEnabled,
         'settingsSchemaVersion': settingsSchemaVersion,
       };
 
@@ -561,6 +567,7 @@ class AppSettings {
       syncFolderUri: json['syncFolderUri'] as String? ?? '',
       syncFolderName: json['syncFolderName'] as String? ?? '',
       syncFolderProvider: json['syncFolderProvider'] as String? ?? '',
+      wifiAutoSyncEnabled: json['wifiAutoSyncEnabled'] as bool? ?? true,
       settingsSchemaVersion: 2,
     );
   }
@@ -1184,6 +1191,122 @@ class NotebookModel {
       );
 }
 
+class VectorShapeModel {
+  const VectorShapeModel({
+    required this.id,
+    required this.type,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    this.rotation = 0.0,
+    this.strokeColorValue = 0xFF1A2347,
+    this.fillColorValue,
+    this.strokeWidth = 2.6,
+    this.lineStyle = StrokeLineStyle.solid,
+    this.hasArrowhead = false,
+    this.startOffset,
+    this.endOffset,
+  });
+
+  final String id;
+  final ShapeType type;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+  final double rotation;
+  final int strokeColorValue;
+  final int? fillColorValue;
+  final double strokeWidth;
+  final StrokeLineStyle lineStyle;
+  final bool hasArrowhead;
+  // Optional exact endpoints in page coordinates for lines/arrows.
+  final Offset? startOffset;
+  final Offset? endOffset;
+
+  Rect get rect => Rect.fromLTWH(x, y, width, height);
+  Color get strokeColor => Color(strokeColorValue);
+  Color? get fillColor => fillColorValue != null ? Color(fillColorValue!) : null;
+
+  VectorShapeModel copyWith({
+    String? id,
+    ShapeType? type,
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+    double? rotation,
+    int? strokeColorValue,
+    int? fillColorValue,
+    bool clearFill = false,
+    double? strokeWidth,
+    StrokeLineStyle? lineStyle,
+    bool? hasArrowhead,
+    Offset? startOffset,
+    Offset? endOffset,
+  }) {
+    return VectorShapeModel(
+      id: id ?? this.id,
+      type: type ?? this.type,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      rotation: rotation ?? this.rotation,
+      strokeColorValue: strokeColorValue ?? this.strokeColorValue,
+      fillColorValue: clearFill ? null : (fillColorValue ?? this.fillColorValue),
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      lineStyle: lineStyle ?? this.lineStyle,
+      hasArrowhead: hasArrowhead ?? this.hasArrowhead,
+      startOffset: startOffset ?? this.startOffset,
+      endOffset: endOffset ?? this.endOffset,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type.name,
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+        'rotation': rotation,
+        'strokeColorValue': strokeColorValue,
+        'fillColorValue': fillColorValue,
+        'strokeWidth': strokeWidth,
+        'lineStyle': lineStyle.name,
+        'hasArrowhead': hasArrowhead,
+        if (startOffset != null) 'startX': startOffset!.dx,
+        if (startOffset != null) 'startY': startOffset!.dy,
+        if (endOffset != null) 'endX': endOffset!.dx,
+        if (endOffset != null) 'endY': endOffset!.dy,
+      };
+
+  factory VectorShapeModel.fromJson(Map<String, dynamic> json) {
+    final sx = (json['startX'] as num?)?.toDouble();
+    final sy = (json['startY'] as num?)?.toDouble();
+    final ex = (json['endX'] as num?)?.toDouble();
+    final ey = (json['endY'] as num?)?.toDouble();
+    return VectorShapeModel(
+      id: json['id'] as String? ?? '',
+      type: ShapeType.fromName(json['type'] as String?),
+      x: (json['x'] as num?)?.toDouble() ?? 0,
+      y: (json['y'] as num?)?.toDouble() ?? 0,
+      width: (json['width'] as num?)?.toDouble() ?? 100,
+      height: (json['height'] as num?)?.toDouble() ?? 100,
+      rotation: (json['rotation'] as num?)?.toDouble() ?? 0,
+      strokeColorValue: json['strokeColorValue'] as int? ?? 0xFF1A2347,
+      fillColorValue: json['fillColorValue'] as int?,
+      strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 2.6,
+      lineStyle: StrokeLineStyle.fromName(json['lineStyle'] as String?),
+      hasArrowhead: json['hasArrowhead'] as bool? ?? false,
+      startOffset: (sx != null && sy != null) ? Offset(sx, sy) : null,
+      endOffset: (ex != null && ey != null) ? Offset(ex, ey) : null,
+    );
+  }
+}
+
 class PageModel {
   const PageModel({
     required this.id,
@@ -1201,6 +1324,7 @@ class PageModel {
     this.height = 1123,
     this.strokes = const [],
     this.elements = const [],
+    this.shapes = const [],
     this.recognizedText = '',
     this.isBookmarked = false,
     this.version = 1,
@@ -1221,6 +1345,7 @@ class PageModel {
   final double height;
   final List<StrokeModel> strokes;
   final List<PageElementModel> elements;
+  final List<VectorShapeModel> shapes;
   final String recognizedText;
   final bool isBookmarked;
   final DateTime updatedAt;
@@ -1237,6 +1362,7 @@ class PageModel {
       'rotationDegrees': rotationDegrees,
       'strokes': strokes.map((s) => s.toJson()).toList(),
       'elements': elements.map((e) => e.toJson()).toList(),
+      'shapes': shapes.map((s) => s.toJson()).toList(),
       'recognizedText': recognizedText,
       'isBookmarked': isBookmarked,
     }));
@@ -1255,6 +1381,7 @@ class PageModel {
     double? height,
     List<StrokeModel>? strokes,
     List<PageElementModel>? elements,
+    List<VectorShapeModel>? shapes,
     String? recognizedText,
     bool? isBookmarked,
     DateTime? updatedAt,
@@ -1276,6 +1403,7 @@ class PageModel {
       height: height ?? this.height,
       strokes: strokes ?? this.strokes,
       elements: elements ?? this.elements,
+      shapes: shapes ?? this.shapes,
       recognizedText: recognizedText ?? this.recognizedText,
       isBookmarked: isBookmarked ?? this.isBookmarked,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -1299,6 +1427,7 @@ class PageModel {
         'height': height,
         'strokes_json': jsonEncode(strokes.map((s) => s.toJson()).toList()),
         'elements_json': jsonEncode(elements.map((e) => e.toJson()).toList()),
+        'shapes_json': jsonEncode(shapes.map((s) => s.toJson()).toList()),
         'recognized_text': recognizedText,
         'is_bookmarked': isBookmarked ? 1 : 0,
         'updated_at': updatedAt.toIso8601String(),
@@ -1311,6 +1440,8 @@ class PageModel {
         jsonDecode(m['strokes_json'] as String? ?? '[]') as List<dynamic>;
     final elementsRaw =
         jsonDecode(m['elements_json'] as String? ?? '[]') as List<dynamic>;
+    final shapesRaw =
+        jsonDecode(m['shapes_json'] as String? ?? '[]') as List<dynamic>;
     return PageModel(
       id: m['id'] as String,
       notebookId: m['notebook_id'] as String,
@@ -1330,6 +1461,10 @@ class PageModel {
       elements: elementsRaw
           .map((e) =>
               PageElementModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      shapes: shapesRaw
+          .map((e) =>
+              VectorShapeModel.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
       recognizedText: m['recognized_text'] as String? ?? '',
       isBookmarked: (m['is_bookmarked'] as int? ?? 0) == 1,

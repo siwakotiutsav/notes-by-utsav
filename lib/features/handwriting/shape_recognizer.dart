@@ -7,6 +7,156 @@ import '../../core/models/models.dart';
 class ShapeRecognizer {
   ShapeRecognizer._();
 
+  /// Detects a first-class editable [VectorShapeModel] from raw freehand points
+  /// for Draw & Hold snapping (~400ms stationary hold).
+  ///
+  /// Recognizes:
+  /// - **Line / Arrow**: straightness ratio (`directDist / pathLength > 0.92`)
+  ///   or long straight stem with V-tip arrowhead.
+  /// - **Circle / Ellipse**: closed loop with low radial variance around centroid.
+  /// - **Rectangle / Square**: closed loop with 4 dominant corners (~75°–105°).
+  /// - **Triangle**: closed loop with 3 dominant corners.
+  static VectorShapeModel? detectVectorShape(
+    StrokeModel raw, {
+    required String shapeId,
+    bool forceArrow = false,
+  }) {
+    final pts = raw.points;
+    if (pts.length < 4) return null;
+
+    final start = pts.first.offset;
+    final end = pts.last.offset;
+    final pathLength = _polylineLength(pts);
+    if (pathLength < 24) return null;
+
+    final directDist = (end - start).distance;
+    final straightness = directDist / pathLength;
+
+    // 1. Straight Line / Arrow check (straightness ratio > 0.92)
+    if (directDist > 20 && straightness > 0.92) {
+      final snappedEnd = _snapAxisAngle(start, end);
+      final box = Rect.fromPoints(start, snappedEnd);
+      return VectorShapeModel(
+        id: shapeId,
+        type: forceArrow ? ShapeType.arrow : ShapeType.line,
+        x: box.left,
+        y: box.top,
+        width: math.max(12.0, box.width),
+        height: math.max(12.0, box.height),
+        strokeColorValue: raw.colorValue,
+        fillColorValue: raw.fillColorValue,
+        strokeWidth: raw.width,
+        lineStyle: raw.lineStyle,
+        hasArrowhead: forceArrow,
+        startOffset: start,
+        endOffset: snappedEnd,
+      );
+    }
+
+    // 2. Closed shape checks (circle, ellipse, triangle, rectangle)
+    final bounds = raw.bounds;
+    final diag = math.sqrt(
+      bounds.width * bounds.width + bounds.height * bounds.height,
+    );
+    if (diag >= 32) {
+      final isClosed = directDist <= math.max(36.0, diag * 0.28);
+      if (isClosed) {
+        final center = bounds.center;
+        final rx = math.max(12.0, (bounds.width - raw.width * 2 - 8).abs() / 2);
+        final ry = math.max(12.0, (bounds.height - raw.width * 2 - 8).abs() / 2);
+        final radiiError = _ellipseFitError(pts, center, rx, ry);
+        final corners = _detectCorners(pts, epsilon: math.max(12.0, diag * 0.07));
+
+        if (radiiError < 0.17 && corners.length >= 5) {
+          final isNearCircle = (rx - ry).abs() / math.max(rx, ry) < 0.18;
+          final finalRx = isNearCircle ? (rx + ry) / 2 : rx;
+          final finalRy = isNearCircle ? (rx + ry) / 2 : ry;
+          return VectorShapeModel(
+            id: shapeId,
+            type: isNearCircle ? ShapeType.circle : ShapeType.ellipse,
+            x: center.dx - finalRx,
+            y: center.dy - finalRy,
+            width: finalRx * 2,
+            height: finalRy * 2,
+            strokeColorValue: raw.colorValue,
+            fillColorValue: raw.fillColorValue,
+            strokeWidth: raw.width,
+            lineStyle: raw.lineStyle,
+          );
+        }
+
+        if (corners.length == 3) {
+          return VectorShapeModel(
+            id: shapeId,
+            type: ShapeType.triangle,
+            x: center.dx - rx,
+            y: center.dy - ry,
+            width: rx * 2,
+            height: ry * 2,
+            strokeColorValue: raw.colorValue,
+            fillColorValue: raw.fillColorValue,
+            strokeWidth: raw.width,
+            lineStyle: raw.lineStyle,
+          );
+        }
+
+        if (corners.length == 4) {
+          return VectorShapeModel(
+            id: shapeId,
+            type: ShapeType.rectangle,
+            x: center.dx - rx,
+            y: center.dy - ry,
+            width: rx * 2,
+            height: ry * 2,
+            strokeColorValue: raw.colorValue,
+            fillColorValue: raw.fillColorValue,
+            strokeWidth: raw.width,
+            lineStyle: raw.lineStyle,
+          );
+        }
+      }
+    }
+
+    // 3. Arrow with V-tip drawn at the end
+    if (pts.length >= 10) {
+      final tipIndex = _farthestPointIndex(pts, start);
+      if (tipIndex > pts.length * 0.55 && tipIndex < pts.length - 2) {
+        final tip = pts[tipIndex].offset;
+        final stemDist = (tip - start).distance;
+        final stemDev = _maxPerpendicularDeviation(
+          pts.sublist(0, tipIndex + 1),
+          start,
+          tip,
+        );
+        final headDist = (end - tip).distance;
+        if (stemDist > 40 &&
+            stemDev <= math.max(12.0, stemDist * 0.10) &&
+            headDist >= 10 &&
+            headDist <= stemDist * 0.45) {
+          final snappedTip = _snapAxisAngle(start, tip);
+          final box = Rect.fromPoints(start, snappedTip);
+          return VectorShapeModel(
+            id: shapeId,
+            type: ShapeType.arrow,
+            x: box.left,
+            y: box.top,
+            width: math.max(12.0, box.width),
+            height: math.max(12.0, box.height),
+            strokeColorValue: raw.colorValue,
+            fillColorValue: raw.fillColorValue,
+            strokeWidth: raw.width,
+            lineStyle: raw.lineStyle,
+            hasArrowhead: true,
+            startOffset: start,
+            endOffset: snappedTip,
+          );
+        }
+      }
+    }
+
+    return null;
+  }
+
   /// Attempts to recognize a geometric shape from raw freehand points.
   /// Returns a cleaned [StrokeModel] with [ShapeType] set, or null if the
   /// stroke does not cleanly match a geometric primitive.
@@ -159,8 +309,9 @@ class ShapeRecognizer {
           points: buildArrowPoints(start, end),
         );
       case ShapeType.circle:
+      case ShapeType.ellipse:
         return template.copyWith(
-          shapeType: ShapeType.circle,
+          shapeType: type,
           points: _sampleEllipse(rect.center, rect.width / 2, rect.height / 2),
         );
       case ShapeType.rectangle:

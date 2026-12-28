@@ -21,6 +21,7 @@ import '../notebooks/notebook_repository.dart';
 import '../sync/cloud_sync_service.dart';
 import '../updates/github_update_service.dart';
 import '../updates/update_dialog.dart';
+import '../wifi_sync/wifi_sync_service.dart';
 
 /// Complete Settings & Privacy Control Center covering Account, Appearance,
 /// S Pen Writing, Cloud Sync, Backup/Restore, Storage, Security, Optional AI, and About.
@@ -30,6 +31,7 @@ class SettingsView extends StatefulWidget {
     required this.settingsController,
     this.softKeyboardController,
     this.safSyncController,
+    this.wifiSyncController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -41,6 +43,7 @@ class SettingsView extends StatefulWidget {
   final SettingsController settingsController;
   final SoftKeyboardController? softKeyboardController;
   final SafSyncController? safSyncController;
+  final WifiSyncController? wifiSyncController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -945,6 +948,188 @@ class _SettingsViewState extends State<SettingsView> {
                               ],
                             ],
                           ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 18),
+            ],
+
+            // 4b. LOCAL WI-FI AUTO-SYNC (ZERO CLOUD / ZERO LOGIN)
+            if (widget.wifiSyncController != null) ...[
+              _sectionTitle('LOCAL WI-FI SYNC (ZERO CLOUD)'),
+              AnimatedBuilder(
+                animation: widget.wifiSyncController!,
+                builder: (context, _) {
+                  final wifi = widget.wifiSyncController!;
+                  final pin = wifi.activePairingPin;
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              child: Icon(
+                                wifi.status == WifiSyncStatus.syncing
+                                    ? Icons.sync_rounded
+                                    : Icons.wifi_tethering_rounded,
+                              ),
+                            ),
+                            title: Text(
+                              'Wi-Fi Sync: ${wifi.status.label}',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              wifi.lastSyncedAt != null
+                                  ? 'Last synced: ${wifi.lastSyncedAt!.toLocal().toString().substring(0, 16)}  •  Paired: ${wifi.trustedPeers.length}'
+                                  : 'Service: _notesbyutsav._tcp  •  Paired devices: ${wifi.trustedPeers.length}',
+                            ),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Auto-Sync on Wi-Fi'),
+                            subtitle: const Text(
+                              'Quietly delta-sync changed notes when a paired device is on the same Wi-Fi',
+                            ),
+                            value: s.wifiAutoSyncEnabled,
+                            onChanged: (v) => widget.settingsController
+                                .update(s.copyWith(wifiAutoSyncEnabled: v)),
+                          ),
+                          if (pin != null) ...[
+                            Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .primaryContainer
+                                    .withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                'One-Time Pairing PIN (valid 5 min): $pin',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                  letterSpacing: 1.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (wifi.lastError != null) ...[
+                            Text(
+                              wifi.lastError!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                key: const ValueKey('wifi_sync_now_btn'),
+                                icon: const Icon(Icons.sync_rounded, size: 18),
+                                label: const Text('Sync Now'),
+                                onPressed: () async {
+                                  final n = await wifi.syncNow();
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          n > 0
+                                              ? 'Wi-Fi sync merged $n change(s).'
+                                              : 'Wi-Fi sync checked — everything is up to date.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.pin_outlined, size: 18),
+                                label: const Text('Generate Pairing PIN'),
+                                onPressed: () => wifi.generatePairingPin(),
+                              ),
+                            ],
+                          ),
+                          if (wifi.discoveredPeers.isNotEmpty) ...[
+                            const Divider(height: 22),
+                            const Text(
+                              'Nearby Devices on Wi-Fi',
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                            for (final peer in wifi.discoveredPeers)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.tablet_android_rounded),
+                                title: Text(peer.deviceName),
+                                subtitle: Text('${peer.host}:${peer.port} • v${peer.appVersion}'),
+                                trailing: wifi.isPeerTrusted(peer.deviceId)
+                                    ? const Chip(label: Text('Paired'))
+                                    : FilledButton.tonal(
+                                        onPressed: () async {
+                                          final ctrl = TextEditingController();
+                                          final pinInput = await showDialog<String>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              title: Text('Pair with ${peer.deviceName}'),
+                                              content: TextField(
+                                                controller: ctrl,
+                                                keyboardType: TextInputType.number,
+                                                maxLength: 4,
+                                                decoration: const InputDecoration(
+                                                  labelText: 'Enter 4-digit PIN shown on peer',
+                                                ),
+                                              ),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx),
+                                                  child: const Text('Cancel'),
+                                                ),
+                                                FilledButton(
+                                                  onPressed: () =>
+                                                      Navigator.pop(ctx, ctrl.text),
+                                                  child: const Text('Pair'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (pinInput != null && pinInput.trim().length == 4) {
+                                            final ok = await wifi.pairWithPeer(peer, pinInput);
+                                            if (ok) await wifi.syncWithPeer(peer);
+                                          }
+                                        },
+                                        child: const Text('Pair'),
+                                      ),
+                              ),
+                          ],
+                          if (wifi.trustedPeers.isNotEmpty) ...[
+                            const Divider(height: 22),
+                            const Text(
+                              'Paired Devices',
+                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                            for (final tp in wifi.trustedPeers)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.verified_user_outlined),
+                                title: Text(tp.deviceName),
+                                trailing: TextButton(
+                                  onPressed: () => wifi.unpairPeer(tp.deviceId),
+                                  child: const Text('Unpair'),
+                                ),
+                              ),
+                          ],
                         ],
                       ),
                     ),

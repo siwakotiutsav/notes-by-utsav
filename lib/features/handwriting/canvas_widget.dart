@@ -11,6 +11,7 @@ import 'paper_painter.dart';
 import 'shape_recognizer.dart';
 import 'stroke_engine.dart';
 import 'stroke_painter.dart';
+import 'vector_shape_layer.dart';
 
 enum CanvasTool {
   pen,
@@ -41,6 +42,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
     required this.paperColor,
     required this.strokes,
     required this.elements,
+    this.shapes = const [],
     required this.activeTool,
     required this.penType,
     required this.penColor,
@@ -63,6 +65,8 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.onZoomLensChanged,
     this.sharedLiveStrokeNotifier,
     required this.onChanged,
+    this.onShapesChanged,
+    this.onShapeSnapped,
     this.onConvertSelectionToText,
     this.onConvertSelectionToMath,
     this.onOpenInternalLink,
@@ -75,6 +79,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final Color paperColor;
   final List<StrokeModel> strokes;
   final List<PageElementModel> elements;
+  final List<VectorShapeModel> shapes;
   final CanvasTool activeTool;
   final PenType penType;
   final Color penColor;
@@ -98,6 +103,9 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final ValueNotifier<StrokeModel?>? sharedLiveStrokeNotifier;
   final void Function(List<StrokeModel> strokes, List<PageElementModel> elements)
       onChanged;
+  final ValueChanged<List<VectorShapeModel>>? onShapesChanged;
+  final void Function(StrokeModel originalInk, VectorShapeModel snappedShape)?
+      onShapeSnapped;
   final void Function(List<StrokeModel> selectedStrokes)?
       onConvertSelectionToText;
   final void Function(List<StrokeModel> selectedStrokes)?
@@ -116,6 +124,10 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   late List<StrokeModel> _strokes;
   late List<PageElementModel> _elements;
+  late List<VectorShapeModel> _shapes;
+  String? _selectedShapeId;
+  StrokeModel? _preSnapOriginalStroke;
+  VectorShapeModel? _pendingSnappedShape;
 
   // Low-latency ValueNotifiers avoid rebuilding the widget tree during stylus move.
   final ValueNotifier<StrokeModel?> _activeStrokeNotifier = ValueNotifier(null);
@@ -152,6 +164,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     super.initState();
     _strokes = List<StrokeModel>.from(widget.strokes);
     _elements = List<PageElementModel>.from(widget.elements);
+    _shapes = List<VectorShapeModel>.from(widget.shapes);
   }
 
   @override
@@ -162,6 +175,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     }
     if (oldWidget.elements != widget.elements) {
       _elements = List<PageElementModel>.from(widget.elements);
+    }
+    if (oldWidget.shapes != widget.shapes) {
+      _shapes = List<VectorShapeModel>.from(widget.shapes);
     }
     if (!oldWidget.isMultitouchNavigating && widget.isMultitouchNavigating) {
       cancelActiveTouchStroke();
@@ -208,6 +224,90 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       _strokes = List<StrokeModel>.from(nextStrokes);
     });
     widget.onChanged(_strokes, _elements);
+  }
+
+  /// Applies handwriting-to-text conversion while pushing a single Undo entry
+  /// so the user can revert converted text back to the original ink in one tap.
+  void applyHandwritingConversionWithUndo({
+    required Set<String> removeStrokeIds,
+    required List<PageElementModel> addedElements,
+  }) {
+    _history.record(_strokes, _elements);
+    setState(() {
+      _strokes = _strokes.where((s) => !removeStrokeIds.contains(s.id)).toList();
+      _elements = [..._elements, ...addedElements];
+      _selectedStrokeIds = {};
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
+  /// Restores the exact original hand-drawn ink stroke when the user taps "Undo shape".
+  void revertSnappedShapeToInk(String shapeId, StrokeModel originalInk) {
+    _history.record(_strokes, _elements);
+    setState(() {
+      _shapes = _shapes.where((s) => s.id != shapeId).toList();
+      if (_selectedShapeId == shapeId) _selectedShapeId = null;
+      _strokes = [..._strokes, originalInk];
+    });
+    widget.onShapesChanged?.call(_shapes);
+    widget.onChanged(_strokes, _elements);
+  }
+
+  void _updateShape(VectorShapeModel updated) {
+    setState(() {
+      _shapes = _shapes.map((s) => s.id == updated.id ? updated : s).toList();
+    });
+    widget.onShapesChanged?.call(_shapes);
+  }
+
+  void _duplicateSelectedShape() {
+    final idx = _shapes.indexWhere((s) => s.id == _selectedShapeId);
+    if (idx < 0) return;
+    final src = _shapes[idx];
+    final copy = src.copyWith(
+      id: _uuid.v4(),
+      x: src.x + 24,
+      y: src.y + 24,
+      startOffset: src.startOffset?.translate(24, 24),
+      endOffset: src.endOffset?.translate(24, 24),
+    );
+    setState(() {
+      _shapes = [..._shapes, copy];
+      _selectedShapeId = copy.id;
+    });
+    widget.onShapesChanged?.call(_shapes);
+  }
+
+  void _reorderSelectedShape(bool forward) {
+    final idx = _shapes.indexWhere((s) => s.id == _selectedShapeId);
+    if (idx < 0) return;
+    final next = List<VectorShapeModel>.from(_shapes);
+    final item = next.removeAt(idx);
+    if (forward) {
+      next.add(item);
+    } else {
+      next.insert(0, item);
+    }
+    setState(() => _shapes = next);
+    widget.onShapesChanged?.call(_shapes);
+  }
+
+  void _deleteSelectedShape() {
+    if (_selectedShapeId == null) return;
+    setState(() {
+      _shapes = _shapes.where((s) => s.id != _selectedShapeId).toList();
+      _selectedShapeId = null;
+    });
+    widget.onShapesChanged?.call(_shapes);
+  }
+
+  VectorShapeModel? _hitTestShape(Offset pos) {
+    for (int i = _shapes.length - 1; i >= 0; i--) {
+      if (_shapes[i].rect.inflate(10).contains(pos)) {
+        return _shapes[i];
+      }
+    }
+    return null;
   }
 
   void undo() {
@@ -417,6 +517,24 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       return;
     }
 
+    // Tapping an existing vector shape in Lasso or Shape tool selects it for manipulation.
+    if (widget.activeTool == CanvasTool.lasso ||
+        widget.activeTool == CanvasTool.shape) {
+      final hit = _hitTestShape(pos);
+      if (hit != null) {
+        setState(() {
+          _selectedShapeId = hit.id;
+          _selectedStrokeIds = {};
+        });
+        _activePointerId = null;
+        _activePointerKind = null;
+        return;
+      }
+    }
+    if (_selectedShapeId != null) {
+      setState(() => _selectedShapeId = null);
+    }
+
     if (widget.activeTool == CanvasTool.lasso) {
       final selBounds = _computeSelectionBounds();
       if (selBounds != null && selBounds.inflate(12).contains(pos)) {
@@ -516,6 +634,24 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       return;
     }
 
+    // Tapping an existing vector shape in Lasso or Shape tool selects it for manipulation.
+    if (widget.activeTool == CanvasTool.lasso ||
+        widget.activeTool == CanvasTool.shape) {
+      final hit = _hitTestShape(pos);
+      if (hit != null) {
+        setState(() {
+          _selectedShapeId = hit.id;
+          _selectedStrokeIds = {};
+        });
+        _activePointerId = null;
+        _activePointerKind = null;
+        return;
+      }
+    }
+    if (_selectedShapeId != null) {
+      setState(() => _selectedShapeId = null);
+    }
+
     if (widget.activeTool == CanvasTool.lasso) {
       if (_dragSelectionStart != null) {
         final delta = pos - _dragSelectionStart!;
@@ -567,13 +703,13 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       ];
       _activeStrokeNotifier.value = activeStroke.copyWith(points: updatedPts);
 
-      // Hold-to-snap shape detection when stylus pauses for 480ms at stroke end
+      // Draw & Hold (~400ms stationary stylus hold) snaps to an editable VectorShapeModel
       if (widget.autoShapeHoldEnabled) {
         if (_lastMovePos == null || (snapped - _lastMovePos!).distance > 4.5) {
           _lastMovePos = snapped;
           _holdTimer?.cancel();
           _holdTimer =
-              Timer(const Duration(milliseconds: 480), _trySnapActiveStroke);
+              Timer(const Duration(milliseconds: 400), _trySnapActiveStroke);
         }
       }
     }
@@ -582,9 +718,15 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   void _trySnapActiveStroke() {
     final active = _activeStrokeNotifier.value;
     if (active == null || active.shapeType != ShapeType.none) return;
-    final recognized = ShapeRecognizer.recognize(active);
-    if (recognized != null && mounted) {
-      _activeStrokeNotifier.value = recognized;
+    final vectorShape = ShapeRecognizer.detectVectorShape(
+      active,
+      shapeId: _uuid.v4(),
+    );
+    final previewStroke = ShapeRecognizer.recognize(active);
+    if (vectorShape != null && previewStroke != null && mounted) {
+      _preSnapOriginalStroke = active;
+      _pendingSnappedShape = vectorShape;
+      _activeStrokeNotifier.value = previewStroke;
     }
   }
 
@@ -611,6 +753,24 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       return;
     }
 
+    // Tapping an existing vector shape in Lasso or Shape tool selects it for manipulation.
+    if (widget.activeTool == CanvasTool.lasso ||
+        widget.activeTool == CanvasTool.shape) {
+      final hit = _hitTestShape(pos);
+      if (hit != null) {
+        setState(() {
+          _selectedShapeId = hit.id;
+          _selectedStrokeIds = {};
+        });
+        _activePointerId = null;
+        _activePointerKind = null;
+        return;
+      }
+    }
+    if (_selectedShapeId != null) {
+      setState(() => _selectedShapeId = null);
+    }
+
     if (widget.activeTool == CanvasTool.lasso) {
       if (_dragSelectionStart != null) {
         _dragSelectionStart = null;
@@ -631,6 +791,61 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     final activeStroke = _activeStrokeNotifier.value;
     if (activeStroke != null) {
       _history.record(_strokes, _elements);
+      final snappedObj = _pendingSnappedShape;
+      final origInk = _preSnapOriginalStroke;
+      _pendingSnappedShape = null;
+      _preSnapOriginalStroke = null;
+
+      // If Draw & Hold snapped to a first-class VectorShapeModel, store it in
+      // the dedicated shapes layer (not flattened into raw ink strokes!).
+      if (snappedObj != null && origInk != null) {
+        _activeStrokeNotifier.value = null;
+        _shapeStart = null;
+        setState(() {
+          _shapes = [..._shapes, snappedObj];
+          _selectedShapeId = snappedObj.id;
+        });
+        widget.onShapesChanged?.call(_shapes);
+        widget.onShapeSnapped?.call(origInk, snappedObj);
+        return;
+      }
+
+      // If authored with the Shape Tool, also promote to editable VectorShapeModel.
+      if (widget.activeTool == CanvasTool.shape &&
+          activeStroke.shapeType != ShapeType.none &&
+          _shapeStart != null) {
+        final bounds = activeStroke.bounds;
+        final shapeObj = VectorShapeModel(
+          id: _uuid.v4(),
+          type: activeStroke.shapeType,
+          x: bounds.left,
+          y: bounds.top,
+          width: math.max(16.0, bounds.width),
+          height: math.max(16.0, bounds.height),
+          strokeColorValue: activeStroke.colorValue,
+          fillColorValue: activeStroke.fillColorValue,
+          strokeWidth: activeStroke.width,
+          lineStyle: activeStroke.lineStyle,
+          hasArrowhead: activeStroke.shapeType == ShapeType.arrow,
+          startOffset: (activeStroke.shapeType == ShapeType.line ||
+                  activeStroke.shapeType == ShapeType.arrow)
+              ? activeStroke.points.first.offset
+              : null,
+          endOffset: (activeStroke.shapeType == ShapeType.line ||
+                  activeStroke.shapeType == ShapeType.arrow)
+              ? activeStroke.points.last.offset
+              : null,
+        );
+        _activeStrokeNotifier.value = null;
+        _shapeStart = null;
+        setState(() {
+          _shapes = [..._shapes, shapeObj];
+          _selectedShapeId = shapeObj.id;
+        });
+        widget.onShapesChanged?.call(_shapes);
+        return;
+      }
+
       var finalized = activeStroke;
       if (finalized.shapeType == ShapeType.none) {
         finalized = finalized.copyWith(
@@ -731,6 +946,21 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
             ),
           ),
 
+          // 3b. First-Class Editable Vector Shapes Layer
+          if (_shapes.isNotEmpty)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: VectorShapesPainter(
+                      shapes: _shapes,
+                      selectedShapeId: _selectedShapeId,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
           // 4. Ultra-Low-Latency Active Stroke Layer (zero setState during stylus move!)
           Positioned.fill(
             child: Listener(
@@ -774,6 +1004,22 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
               left: selBounds.left.clamp(8, math.max(8, widget.width - 360)),
               top: (selBounds.top - 54).clamp(8, math.max(8, widget.height - 56)),
               child: _buildLassoActionBar(),
+            ),
+
+          // 8. Selected Editable Vector Shape Overlay (8 resize handles + rotation + style bar)
+          if (_selectedShapeId != null &&
+              _shapes.any((s) => s.id == _selectedShapeId))
+            SelectedVectorShapeOverlay(
+              shape: _shapes.firstWhere((s) => s.id == _selectedShapeId),
+              canvasWidth: widget.width,
+              canvasHeight: widget.height,
+              accentColor: widget.accentColor,
+              onUpdate: _updateShape,
+              onDuplicate: _duplicateSelectedShape,
+              onBringForward: () => _reorderSelectedShape(true),
+              onSendBack: () => _reorderSelectedShape(false),
+              onDelete: _deleteSelectedShape,
+              onDeselect: () => setState(() => _selectedShapeId = null),
             ),
         ],
       ),

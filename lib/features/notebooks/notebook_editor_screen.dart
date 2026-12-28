@@ -110,6 +110,15 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   bool _showPointerDebug = false;
   String _lastPointerDebugText = 'Tap screen with S Pen or finger...';
 
+  // Quick-Fix alternate candidates bar after offline ML Kit handwriting-to-text
+  String? _quickFixElementId;
+  List<String> _quickFixCandidates = const [];
+
+  // Undo-snap toast state after Draw & Hold converts a stroke into a VectorShapeModel
+  StrokeModel? _lastSnappedOriginalInk;
+  String? _lastSnappedShapeId;
+  Timer? _undoSnapTimer;
+
   // Writing tool state
   CanvasTool _activeTool = CanvasTool.pen;
   late PenType _penType;
@@ -195,6 +204,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   void dispose() {
     _autosaveTimer?.cancel();
     _stylusBannerTimer?.cancel();
+    _undoSnapTimer?.cancel();
     _stylusSub?.cancel();
     _sharedLiveStrokeNotifier.dispose();
     _zoomController.dispose();
@@ -918,32 +928,171 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     }
   }
 
+  Future<bool> _ensureDigitalInkModelDialog() async {
+    final downloaded =
+        await HandwritingRecognitionService.isLanguageModelDownloaded();
+    if (downloaded) return true;
+    if (!mounted) return false;
+    bool downloading = false;
+    bool ok = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Download Offline Handwriting Model'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'On-device handwriting-to-text requires a one-time download of the '
+                'English ML Kit Digital Ink model (~20 MB). After downloading, '
+                'recognition works 100% offline.',
+              ),
+              if (downloading) ...[
+                const SizedBox(height: 16),
+                const LinearProgressIndicator(),
+                const SizedBox(height: 8),
+                const Text('Downloading English model…'),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: downloading ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: downloading
+                  ? null
+                  : () async {
+                      setLocal(() => downloading = true);
+                      ok = await HandwritingRecognitionService
+                          .downloadLanguageModel();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+              child: const Text('Download Now'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ok;
+  }
+
   Future<void> _handleHandwritingToText(List<StrokeModel> strokes) async {
     final page = _currentPage;
     if (page == null) return;
-    final res = await HandwritingRecognitionService.recognizeHandwriting(strokes);
-    if (!mounted) return;
-    if (res.success && res.text.isNotEmpty) {
-      final el = PageElementModel(
-        id: _uuid.v4(),
-        type: PageElementType.textBox,
-        x: 64,
-        y: 64,
-        width: 300,
-        height: 84,
-        text: res.text,
+    if (strokes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Draw or select handwritten strokes first.')),
       );
-      final mergedIndex = '${page.recognizedText}\n${res.text}'.trim();
+      return;
+    }
+
+    var res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+      strokes: strokes,
+      paperType: page.paperType,
+      pageWidth: page.width,
+      pageHeight: page.height,
+    );
+
+    if (res.modelDownloadRequired && mounted) {
+      final downloaded = await _ensureDigitalInkModelDialog();
+      if (!downloaded || !mounted) return;
+      res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+        strokes: strokes,
+        paperType: page.paperType,
+        pageWidth: page.width,
+        pageHeight: page.height,
+      );
+    }
+
+    if (!mounted) return;
+    if (res.success && res.lines.isNotEmpty) {
+      final newElements = <PageElementModel>[];
+      final recognizedBuffers = <String>[];
+      final convertedStrokeIds = strokes.map((s) => s.id).toSet();
+
+      for (final line in res.lines) {
+        final elId = _uuid.v4();
+        final el = PageElementModel(
+          id: elId,
+          type: PageElementType.textBox,
+          x: line.placement.origin.dx.clamp(8.0, page.width - 140),
+          y: line.placement.origin.dy.clamp(4.0, page.height - 40),
+          width: (line.bounds.width + 64).clamp(160.0, page.width - 32),
+          height: (line.placement.fontSize * 1.9).clamp(32.0, 96.0),
+          text: line.bestText,
+          fontSize: line.placement.fontSize,
+        );
+        newElements.add(el);
+        recognizedBuffers.add(line.bestText);
+      }
+
+      // Push single Undo entry so Undo restores the original ink strokes cleanly!
+      _canvasKey.currentState?.applyHandwritingConversionWithUndo(
+        removeStrokeIds: convertedStrokeIds,
+        addedElements: newElements,
+      );
+
+      final mergedIndex =
+          '${page.recognizedText}\n${recognizedBuffers.join('\n')}'.trim();
       final updated = page.copyWith(
         recognizedText: mergedIndex,
-        elements: [...page.elements, el],
+        strokes:
+            page.strokes.where((s) => !convertedStrokeIds.contains(s.id)).toList(),
+        elements: [...page.elements, ...newElements],
       );
-      setState(() => _pages[_currentPageIndex] = updated);
+      setState(() {
+        _pages[_currentPageIndex] = updated;
+        // Show Quick-Fix alternate candidates chip bar for the last converted line
+        if (res.lines.last.candidates.length > 1) {
+          _quickFixElementId = newElements.last.id;
+          _quickFixCandidates = res.lines.last.candidates;
+        } else {
+          _quickFixElementId = null;
+          _quickFixCandidates = const [];
+        }
+      });
       _scheduleAutosave(updated);
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('${res.engineName}: ${res.statusMessage}')),
     );
+  }
+
+  void _applyQuickFixCandidate(String replacement) {
+    final page = _currentPage;
+    final targetId = _quickFixElementId;
+    if (page == null || targetId == null) return;
+    final nextElements = page.elements
+        .map((e) => e.id == targetId ? e.copyWith(text: replacement) : e)
+        .toList();
+    final updated = page.copyWith(elements: nextElements);
+    setState(() {
+      _pages[_currentPageIndex] = updated;
+      _quickFixElementId = null;
+      _quickFixCandidates = const [];
+    });
+    _scheduleAutosave(updated);
+  }
+
+  void _handleShapeSnapped(StrokeModel originalInk, VectorShapeModel snapped) {
+    _undoSnapTimer?.cancel();
+    setState(() {
+      _lastSnappedOriginalInk = originalInk;
+      _lastSnappedShapeId = snapped.id;
+    });
+    _undoSnapTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() {
+          _lastSnappedOriginalInk = null;
+          _lastSnappedShapeId = null;
+        });
+      }
+    });
   }
 
   Future<void> _handleHandwritingToMath(List<StrokeModel> strokes) async {
@@ -1397,7 +1546,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                     const PopupMenuItem(value: 'equation', child: Text('Insert Math / LaTeX Equation')),
                     const PopupMenuItem(value: 'checklist', child: Text('Insert Interactive Checklist')),
                     const PopupMenuItem(value: 'link', child: Text('Insert Internal Notebook Link')),
-                    const PopupMenuItem(value: 'ocr', child: Text('Convert Handwriting to Text')),
+                    const PopupMenuItem(value: 'ocr', child: Text('Convert Page to Text (Offline ML Kit)')),
                     const PopupMenuItem(value: 'ai', child: Text('Optional AI Assistant')),
                     const PopupMenuItem(value: 'versions', child: Text('Version History & Snapshots')),
                     const PopupMenuItem(value: 'export_pdf', child: Text('Export Annotated PDF')),
@@ -1505,6 +1654,105 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                                           label: const Text('Exit Focus'),
                                           onPressed: () =>
                                               setState(() => _focusMode = false),
+                                        ),
+                                      ),
+                                    ),
+                                  // Quick-Fix alternate candidates bar after handwriting-to-text
+                                  if (_quickFixElementId != null &&
+                                      _quickFixCandidates.length > 1)
+                                    Positioned(
+                                      bottom: 18,
+                                      left: 16,
+                                      child: Material(
+                                        elevation: 6,
+                                        borderRadius: BorderRadius.circular(16),
+                                        color: scheme.surface,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 6),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Text(
+                                                'Alternatives:',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              for (final cand in _quickFixCandidates)
+                                                Padding(
+                                                  padding: const EdgeInsets.only(right: 4),
+                                                  child: ActionChip(
+                                                    visualDensity: VisualDensity.compact,
+                                                    label: Text(cand),
+                                                    onPressed: () =>
+                                                        _applyQuickFixCandidate(cand),
+                                                  ),
+                                                ),
+                                              IconButton(
+                                                visualDensity: VisualDensity.compact,
+                                                icon: const Icon(Icons.close, size: 16),
+                                                onPressed: () => setState(() {
+                                                  _quickFixElementId = null;
+                                                  _quickFixCandidates = const [];
+                                                }),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  // Brief "Undo shape" toast after Draw & Hold snaps a stroke
+                                  if (_lastSnappedShapeId != null &&
+                                      _lastSnappedOriginalInk != null)
+                                    Positioned(
+                                      bottom: 18,
+                                      left: 0,
+                                      right: 0,
+                                      child: Center(
+                                        child: Material(
+                                          elevation: 6,
+                                          borderRadius: BorderRadius.circular(20),
+                                          color: const Color(0xFF151A30),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 14, vertical: 6),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Text(
+                                                  'Snapped to editable shape',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                TextButton(
+                                                  onPressed: () {
+                                                    final sid = _lastSnappedShapeId!;
+                                                    final ink = _lastSnappedOriginalInk!;
+                                                    _canvasKey.currentState
+                                                        ?.revertSnappedShapeToInk(sid, ink);
+                                                    setState(() {
+                                                      _lastSnappedShapeId = null;
+                                                      _lastSnappedOriginalInk = null;
+                                                    });
+                                                  },
+                                                  child: const Text(
+                                                    'Undo shape',
+                                                    style: TextStyle(
+                                                      color: Color(0xFFE2A44D),
+                                                      fontWeight: FontWeight.w800,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1688,6 +1936,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           accentColor: widget.settings.accent.color,
           strokes: pg.strokes,
           elements: pg.elements,
+          shapes: pg.shapes,
           activeTool: _activeTool,
           penType: _penType,
           penColor: _penColor,
@@ -1733,6 +1982,14 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               pageIndex: index,
             );
           },
+          onShapesChanged: (shapes) {
+            _currentPageIndex = index;
+            _scheduleAutosave(
+              pg.copyWith(shapes: shapes),
+              pageIndex: index,
+            );
+          },
+          onShapeSnapped: _handleShapeSnapped,
         ),
       ),
     );

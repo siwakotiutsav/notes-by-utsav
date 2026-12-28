@@ -15,6 +15,7 @@ import 'features/dashboard/home_dashboard_screen.dart';
 import 'features/drive/google_drive_sync_service.dart';
 import 'features/notebooks/notebook_repository.dart';
 import 'features/sync/cloud_sync_service.dart';
+import 'features/wifi_sync/wifi_sync_service.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -61,10 +62,19 @@ Future<void> main() async {
 
   final audioController = AudioNoteController(db: db);
 
+  final wifiSyncController = WifiSyncController(db: db);
+  await wifiSyncController.initialize(
+    activeOwnerProvider: () => libraryController.ownerUid,
+    autoSyncEnabledProvider: () =>
+        settingsController.settings.wifiAutoSyncEnabled,
+    onDataMerged: () => libraryController.refreshAll(),
+  );
+
   runApp(NotesByUtsavApp(
     settingsController: settingsController,
     softKeyboardController: softKeyboardController,
     safSyncController: safSyncController,
+    wifiSyncController: wifiSyncController,
     authController: authController,
     libraryController: libraryController,
     syncController: syncController,
@@ -80,6 +90,7 @@ class NotesByUtsavApp extends StatefulWidget {
     required this.settingsController,
     required this.softKeyboardController,
     required this.safSyncController,
+    required this.wifiSyncController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -91,6 +102,7 @@ class NotesByUtsavApp extends StatefulWidget {
   final SettingsController settingsController;
   final SoftKeyboardController softKeyboardController;
   final SafSyncController safSyncController;
+  final WifiSyncController wifiSyncController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -119,6 +131,7 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.wifiSyncController.stop();
     super.dispose();
   }
 
@@ -127,6 +140,10 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp>
     if (state == AppLifecycleState.resumed) {
       widget.driveSyncController.onAppResumed();
       widget.softKeyboardController.enforceSuppressionIfActive();
+      widget.wifiSyncController.start();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      widget.wifiSyncController.stop();
     }
   }
 
@@ -217,6 +234,7 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp>
                       settingsController: widget.settingsController,
                       softKeyboardController: widget.softKeyboardController,
                       safSyncController: widget.safSyncController,
+                      wifiSyncController: widget.wifiSyncController,
                       authController: widget.authController,
                       libraryController: widget.libraryController,
                       syncController: widget.syncController,

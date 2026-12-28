@@ -2,6 +2,20 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [2.1.0] - 2026-12-28
+
+### Added
+- **Local Wi-Fi Auto-Sync + "Sync Now" (Zero Cloud / Zero Login)**:
+  - Local mDNS/Zeroconf discovery (`bonsoir`, `_notesbyutsav._tcp`) and embedded `shelf` + `shelf_router` HTTP delta-sync server (`/pair`, `/manifest`, `/notes/<id>`).
+  - One-time **4-digit pairing PIN** with persisted trusted peer shared secrets (unpaired devices on public/campus Wi-Fi are rejected with `401 Unauthorized`).
+  - Last-write-wins delta sync by `updatedAt` timestamp with checksum duplicate prevention and tombstone delete propagation, automatic background sync on peer discovery (`Auto-Sync on Wi-Fi`, default ON), manual **Sync Now** button, and live paired/nearby device management in **Settings → Local Wi-Fi Sync**.
+- **Offline Handwriting-to-Text + Auto-Align to Notebook Lines**:
+  - On-device ML Kit Digital Ink recognition (`en` model manager with one-tap download progress dialog) using actual S Pen stroke coordinates and timestamps.
+  - Line clustering by vertical midpoint `y` (left-to-right within each line), ruled-line baseline snapping (`fontSize = lineHeight * 0.65`), both **Lasso → Convert to Text** and **Page Menu → Convert Page to Text**, dismissible **Quick-Fix Alternatives** chip bar for top ML Kit candidates, and 1-tap **Undo** back to original ink strokes.
+- **Smart Shape & Object Detection (Draw & Hold → Editable Vector Objects)**:
+  - ~400ms stationary stylus **Draw & Hold** detection recognizing straight lines, arrows, circles, ellipses, rectangles, and triangles into first-class `VectorShapeModel` objects stored in a dedicated `shapes_json` layer (SQLite schema v3, synced via Wi-Fi & SAF).
+  - Interactive selection with **8 resize handles**, **rotation handle**, interior drag-to-move, floating **Shape Style Bar** (stroke color, fill color/transparent, stroke width, solid/dashed, duplicate, z-order, delete), and a brief **"Undo shape"** toast restoring the exact original ink stroke.
+
 ## [2.0.0] - 2026-12-28
 
 ### Added

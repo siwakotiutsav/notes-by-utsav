@@ -24,6 +24,7 @@ import '../templates/template_gallery_view.dart';
 import '../updates/github_update_service.dart';
 import '../updates/update_dialog.dart';
 import '../whiteboard/whiteboard_screen.dart';
+import '../wifi_sync/wifi_sync_service.dart';
 
 enum DashboardSection {
   myNotebooks('My Notebooks', Icons.book_outlined),
@@ -62,6 +63,7 @@ class HomeDashboardScreen extends StatefulWidget {
     required this.settingsController,
     this.softKeyboardController,
     this.safSyncController,
+    this.wifiSyncController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -74,6 +76,7 @@ class HomeDashboardScreen extends StatefulWidget {
   final SettingsController settingsController;
   final SoftKeyboardController? softKeyboardController;
   final SafSyncController? safSyncController;
+  final WifiSyncController? wifiSyncController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -809,6 +812,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           settingsController: widget.settingsController,
           softKeyboardController: widget.softKeyboardController,
           safSyncController: widget.safSyncController,
+          wifiSyncController: widget.wifiSyncController,
           authController: widget.authController,
           libraryController: widget.libraryController,
           syncController: widget.syncController,
