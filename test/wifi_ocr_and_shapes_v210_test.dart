@@ -239,6 +239,11 @@ void main() {
     });
 
     test('Embedded shelf server rejects unpaired devices and syncs after 4-digit PIN pairing', () async {
+      // Allow real localhost HTTP to our embedded shelf server in Flutter test environment.
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = prevOverrides);
+
       SharedPreferences.setMockInitialValues({});
       final tmp = await Directory.systemTemp.createTemp('nbu_v210_wifi_');
       final dbA = AppDatabase(
