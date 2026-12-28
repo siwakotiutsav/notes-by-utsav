@@ -243,6 +243,7 @@ class WifiSyncController extends ChangeNotifier {
   String? _activePairingPin;
   DateTime? _pairingPinExpiresAt;
   bool _syncInFlight = false;
+  bool _disposed = false;
 
   final Map<String, TrustedWifiPeer> _trustedPeers = {};
   final Map<String, DiscoveredWifiPeer> _discoveredPeers = {};
@@ -348,7 +349,7 @@ class WifiSyncController extends ChangeNotifier {
   }
 
   /// Stops sockets and mDNS cleanly (called on app pause or dispose).
-  Future<void> stop() async {
+  Future<void> stop({bool notify = true}) async {
     await _discoverySub?.cancel();
     _discoverySub = null;
     try {
@@ -365,7 +366,9 @@ class WifiSyncController extends ChangeNotifier {
     _server = null;
     _discoveredPeers.clear();
     _status = WifiSyncStatus.idle;
-    notifyListeners();
+    if (notify && !_disposed) {
+      notifyListeners();
+    }
   }
 
   Future<void> _startBonsoir(int port) async {
@@ -733,7 +736,8 @@ class WifiSyncController extends ChangeNotifier {
 
   @override
   void dispose() {
-    unawaited(stop());
+    _disposed = true;
+    unawaited(stop(notify: false));
     _http.close();
     super.dispose();
   }
