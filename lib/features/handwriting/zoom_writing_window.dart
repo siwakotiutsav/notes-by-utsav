@@ -201,8 +201,10 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
   bool _invertedEraser = false;
   Timer? _autoAdvanceTimer;
 
-  // Two-finger pan inside zoom window repositions the magnified region smoothly!
-  final Map<int, Offset> _touchPointers = {};
+  // Strict pointer-ID routing maps: stylus writes/erases, 1-finger touch does
+  // nothing in stylus-only mode, 2-finger touch pans the magnified region.
+  final Map<int, Offset> _activeStylusPointers = {};
+  final Map<int, Offset> _activeTouchPointers = {};
   Offset? _prevTwoFingerFocal;
 
   ValueNotifier<StrokeModel?> get _liveNotifier =>
@@ -242,13 +244,16 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
     super.dispose();
   }
 
+  bool _isStylus(PointerEvent event) {
+    return event.kind == PointerDeviceKind.stylus ||
+        event.kind == PointerDeviceKind.invertedStylus;
+  }
+
   bool _isAllowedStylusOrDrawingInput(PointerEvent event) {
-    if (event.kind == PointerDeviceKind.stylus ||
-        event.kind == PointerDeviceKind.invertedStylus ||
-        event.kind == PointerDeviceKind.mouse) {
+    if (_isStylus(event) || event.kind == PointerDeviceKind.mouse) {
       return true;
     }
-    if (_touchPointers.length >= 2) return false;
+    if (_activeTouchPointers.length >= 2) return false;
     return !widget.palmRejectionStylusOnly;
   }
 
@@ -260,16 +265,23 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
   }
 
   void _handlePointerDown(PointerDownEvent event, Size boxSize) {
-    if (event.kind == PointerDeviceKind.touch) {
-      _touchPointers[event.pointer] = event.localPosition;
-      if (_touchPointers.length >= 2) {
+    if (_isStylus(event)) {
+      _activeStylusPointers[event.pointer] = event.localPosition;
+    } else if (event.kind == PointerDeviceKind.touch) {
+      _activeTouchPointers[event.pointer] = event.localPosition;
+      if (_activeTouchPointers.length >= 2) {
         // Cancel any stray finger mark and smoothly pan the magnified focus region!
-        if (_activePointerId != null && _touchPointers.containsKey(_activePointerId)) {
+        if (_activePointerId != null &&
+            _activeTouchPointers.containsKey(_activePointerId)) {
           _activePointerId = null;
           _liveNotifier.value = null;
         }
-        final pts = _touchPointers.values.toList();
+        final pts = _activeTouchPointers.values.toList(growable: false);
         _prevTwoFingerFocal = (pts[0] + pts[1]) * 0.5;
+        return;
+      }
+      if (widget.palmRejectionStylusOnly) {
+        // 1-finger touch in stylus-only mode: do nothing.
         return;
       }
     }
@@ -314,11 +326,14 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
   }
 
   void _handlePointerMove(PointerMoveEvent event, Size boxSize) {
-    if (event.kind == PointerDeviceKind.touch &&
-        _touchPointers.containsKey(event.pointer)) {
-      _touchPointers[event.pointer] = event.localPosition;
-      if (_touchPointers.length >= 2) {
-        final pts = _touchPointers.values.toList();
+    if (_isStylus(event)) {
+      if (!_activeStylusPointers.containsKey(event.pointer)) return;
+      _activeStylusPointers[event.pointer] = event.localPosition;
+    } else if (event.kind == PointerDeviceKind.touch &&
+        _activeTouchPointers.containsKey(event.pointer)) {
+      _activeTouchPointers[event.pointer] = event.localPosition;
+      if (_activeTouchPointers.length >= 2) {
+        final pts = _activeTouchPointers.values.toList(growable: false);
         final focal = (pts[0] + pts[1]) * 0.5;
         if (_prevTwoFingerFocal != null) {
           final delta = focal - _prevTwoFingerFocal!;
@@ -329,6 +344,9 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
           widget.onRegionChanged(_regionCtrl.region);
         }
         _prevTwoFingerFocal = focal;
+        return;
+      }
+      if (widget.palmRejectionStylusOnly) {
         return;
       }
     }
@@ -366,11 +384,14 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
   }
 
   void _handlePointerUp(PointerEvent event) {
-    if (event.kind == PointerDeviceKind.touch) {
-      _touchPointers.remove(event.pointer);
-      if (_touchPointers.length < 2) {
+    if (_isStylus(event)) {
+      _activeStylusPointers.remove(event.pointer);
+    } else if (event.kind == PointerDeviceKind.touch) {
+      _activeTouchPointers.remove(event.pointer);
+      if (_activeTouchPointers.length < 2) {
         _prevTwoFingerFocal = null;
       }
+      if (widget.palmRejectionStylusOnly) return;
     }
 
     if (event.pointer != _activePointerId) return;

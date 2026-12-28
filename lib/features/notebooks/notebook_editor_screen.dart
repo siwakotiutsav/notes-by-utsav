@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
@@ -106,6 +107,8 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   String? _stylusBannerText;
   Timer? _stylusBannerTimer;
   late bool _softKeyboardSuppressed;
+  bool _showPointerDebug = false;
+  String _lastPointerDebugText = 'Tap screen with S Pen or finger...';
 
   // Writing tool state
   CanvasTool _activeTool = CanvasTool.pen;
@@ -370,7 +373,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     if (page == null || _lastViewportSize.isEmpty) return;
     _zoomController.fitToPage(
       _lastViewportSize,
-      Size(page.width, page.height),
+      _displaySize(page),
       force: true,
     );
     if (_zoomController.isZoomLocked) {
@@ -378,12 +381,57 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     }
   }
 
+  /// Current live settings (falls back to the snapshot passed at construction).
+  AppSettings get _liveSettings =>
+      widget.settingsController?.settings ?? widget.settings;
+
+  /// True when only the S Pen draws and fingers pan / zoom the page.
+  bool get _stylusOnly => _liveSettings.palmRejectionStylusOnly;
+
+  /// On-screen footprint of a page, accounting for 90°/270° page rotation.
+  Size _displaySize(PageModel pg) {
+    final quarter = (pg.rotationDegrees ~/ 90) % 2;
+    return quarter == 1 ? Size(pg.height, pg.width) : Size(pg.width, pg.height);
+  }
+
+  Future<void> _toggleFingerMode() async {
+    final next = !_stylusOnly;
+    final sc = widget.settingsController;
+    if (sc != null) {
+      await sc.update(sc.settings.copyWith(palmRejectionStylusOnly: next));
+    }
+    _canvasKey.currentState?.cancelActiveTouchStroke();
+    if (!mounted) return;
+    setState(() {});
+    _showBriefBanner(
+      next
+          ? 'S Pen Only ON — 1-finger ignored, 2 fingers pan/zoom'
+          : 'Finger Drawing Allowed — Touch & S Pen both draw',
+    );
+  }
+
+  void _handlePointerDebug(
+    PointerDeviceKind kind,
+    int pointer,
+    int stylusCount,
+    int touchCount,
+  ) {
+    if (!_showPointerDebug || !mounted) return;
+    final lockTag = _zoomController.isZoomLocked
+        ? 'LOCK ${_zoomController.zoomPercent}%'
+        : '${_zoomController.zoomPercent}%';
+    setState(() {
+      _lastPointerDebugText =
+          'kind=${kind.name}  ptr=$pointer  S:$stylusCount T:$touchCount  $lockTag';
+    });
+  }
+
   Future<void> _applyZoomPreset(double targetScale) async {
     final page = _currentPage;
     _zoomController.setZoomPreset(
       targetScale,
       viewportSize: _lastViewportSize.isEmpty ? null : _lastViewportSize,
-      contentSize: page == null ? null : Size(page.width, page.height),
+      contentSize: page == null ? null : _displaySize(page),
     );
     if (_zoomController.isZoomLocked) {
       await _persistZoomLockState(true, _zoomController.lockedScale);
@@ -1331,6 +1379,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                     if (v == 'versions') await _openVersionHistoryDialog();
                     if (v == 'ai') await _openAiSheet();
                     if (v == 'export_pdf') await _exportAnnotatedPdf();
+                    if (v == 'pointer_debug') {
+                      setState(() => _showPointerDebug = !_showPointerDebug);
+                    }
                   },
                   itemBuilder: (_) => [
                     PopupMenuItem(
@@ -1350,6 +1401,12 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                     const PopupMenuItem(value: 'ai', child: Text('Optional AI Assistant')),
                     const PopupMenuItem(value: 'versions', child: Text('Version History & Snapshots')),
                     const PopupMenuItem(value: 'export_pdf', child: Text('Export Annotated PDF')),
+                    PopupMenuItem(
+                      value: 'pointer_debug',
+                      child: Text(_showPointerDebug
+                          ? 'Hide Pointer Debug HUD'
+                          : 'Show Pointer Debug HUD'),
+                    ),
                   ],
                 ),
               ],
@@ -1381,6 +1438,34 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                               child: Stack(
                                 children: [
                                   _buildPageSurface(page),
+                                  // Optional On-Screen Pointer Debug Readout (for Tab S10 FE S Pen verification)
+                                  if (_showPointerDebug)
+                                    Positioned(
+                                      top: 12,
+                                      left: 12,
+                                      child: IgnorePointer(
+                                        child: Material(
+                                          key: const ValueKey('pointer_debug_hud'),
+                                          elevation: 4,
+                                          borderRadius: BorderRadius.circular(10),
+                                          color: const Color(0xFF0E1324)
+                                              .withValues(alpha: 0.88),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 6),
+                                            child: Text(
+                                              '$_lastPointerDebugText  |  S Pen Only: ${_stylusOnly ? "ON" : "OFF"}',
+                                              style: const TextStyle(
+                                                color: Color(0xFF8EF5C8),
+                                                fontSize: 11.5,
+                                                fontFamily: 'monospace',
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   // Subtle S Pen double-press tool-switch feedback pill
                                   if (_stylusBannerText != null)
                                     Positioned(
@@ -1445,8 +1530,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                                 penOpacity: _penOpacity,
                                 pressureResponse: _pressureResponse,
                                 smoothing: _smoothing,
-                                palmRejectionStylusOnly:
-                                    widget.settings.palmRejectionStylusOnly,
+                                palmRejectionStylusOnly: _stylusOnly,
                                 accentColor: widget.settings.accent.color,
                                 magnification: _zoomWritingMagnification,
                                 autoAdvanceEnabled: _zoomWritingAutoAdvance,
@@ -1533,10 +1617,10 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           return LayoutBuilder(
             builder: (context, constraints) => ZoomablePageViewport(
               controller: _zoomController,
-              contentSize: Size(pg.width, pg.height),
-              singleFingerPanEnabled: _activeTool == CanvasTool.pan ||
-                  (widget.settingsController?.settings ?? widget.settings)
-                      .palmRejectionStylusOnly,
+              contentSize: _displaySize(pg),
+              singleFingerPanEnabled: false,
+              doubleTapZoomEnabled: false,
+              onPointerDebug: _handlePointerDebug,
               onMultitouchGestureStart: () {
                 setState(() => _isMultitouchNavigating = true);
                 _canvasKey.currentState?.cancelActiveTouchStroke();
@@ -1556,10 +1640,10 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         _lastViewportSize = constraints.biggest;
         return ZoomablePageViewport(
           controller: _zoomController,
-          contentSize: Size(activePage.width, activePage.height),
-          singleFingerPanEnabled: _activeTool == CanvasTool.pan ||
-              (widget.settingsController?.settings ?? widget.settings)
-                  .palmRejectionStylusOnly,
+          contentSize: _displaySize(activePage),
+          singleFingerPanEnabled: false,
+          doubleTapZoomEnabled: false,
+          onPointerDebug: _handlePointerDebug,
           onMultitouchGestureStart: () {
             setState(() => _isMultitouchNavigating = true);
             _canvasKey.currentState?.cancelActiveTouchStroke();
@@ -1765,6 +1849,62 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               tooltip: 'Quick Toggle Pen ↔ Eraser (S Pen Double-Press Fallback)',
               selected: false,
               onTap: () => _handlePenEraserShortcut(fromHardwareButton: false),
+            ),
+            // One-Tap S Pen Only / Palm Rejection Toggle (default ON for tablets)
+            Tooltip(
+              message: _stylusOnly
+                  ? 'S Pen Only ON — 1-finger touch ignored, 2 fingers pan/zoom (Tap to allow finger drawing)'
+                  : 'Finger Drawing Allowed — Tap to enable strict S Pen Only mode',
+              child: InkWell(
+                key: const ValueKey('stylus_only_toggle_btn'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: _toggleFingerMode,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: _stylusOnly ? 9 : 8,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _stylusOnly
+                        ? const Color(0xFF2E7D6B).withValues(alpha: 0.18)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _stylusOnly
+                          ? const Color(0xFF2E7D6B)
+                          : Colors.transparent,
+                      width: 1.3,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _stylusOnly
+                            ? Icons.edit_off_outlined
+                            : Icons.touch_app_outlined,
+                        size: 19,
+                        color: _stylusOnly
+                            ? const Color(0xFF2E7D6B)
+                            : scheme.onSurface,
+                      ),
+                      if (_stylusOnly) ...[
+                        const SizedBox(width: 4),
+                        const Text(
+                          'S Pen',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF2E7D6B),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ),
             // One-Tap Soft Keyboard Toggle (S Pen / Detachable Keyboard Lock)
             Tooltip(

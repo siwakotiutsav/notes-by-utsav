@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
 import '../handwriting/canvas_widget.dart';
 import '../handwriting/stroke_painter.dart';
+import '../handwriting/zoom_viewport.dart';
 
 /// Infinite Whiteboard Canvas with unbounded panning/zooming, S Pen handwriting,
 /// sticky notes, shapes, text boxes, element grouping, and visible/full export.
@@ -34,7 +35,11 @@ class _WhiteboardScreenState extends State<WhiteboardScreen> {
 
   final GlobalKey<HandwritingCanvasWidgetState> _canvasKey = GlobalKey();
   final GlobalKey _repaintKey = GlobalKey();
-  final TransformationController _transform = TransformationController();
+  final ZoomViewportController _zoomController = ZoomViewportController(
+    minScale: 0.25,
+    maxScale: 5.0,
+    initial: const ZoomTransformState(scale: 1.0, offset: Offset(-2400, -2500)),
+  );
 
   late WhiteboardModel _board;
   CanvasTool _tool = CanvasTool.pen;
@@ -48,13 +53,11 @@ class _WhiteboardScreenState extends State<WhiteboardScreen> {
   void initState() {
     super.initState();
     _board = widget.board;
-    // Start centered inside the 6000x6000 expansive board
-    _transform.value = Matrix4.translationValues(-2400, -2500, 0);
   }
 
   @override
   void dispose() {
-    _transform.dispose();
+    _zoomController.dispose();
     super.dispose();
   }
 
@@ -223,9 +226,9 @@ class _WhiteboardScreenState extends State<WhiteboardScreen> {
           IconButton(
             tooltip: 'Recenter Canvas',
             icon: const Icon(Icons.center_focus_strong_rounded),
-            onPressed: () => setState(() {
-              _transform.value = Matrix4.translationValues(-2400, -2500, 0);
-            }),
+            onPressed: () => _zoomController.setTransform(
+              const ZoomTransformState(scale: 1.0, offset: Offset(-2400, -2500)),
+            ),
           ),
           PopupMenuButton<String>(
             tooltip: 'Export Whiteboard',
@@ -308,14 +311,14 @@ class _WhiteboardScreenState extends State<WhiteboardScreen> {
           Expanded(
             child: RepaintBoundary(
               key: _repaintKey,
-              child: InteractiveViewer(
-                transformationController: _transform,
-                constrained: false,
-                boundaryMargin: const EdgeInsets.all(2000),
-                minScale: 0.2,
-                maxScale: 4.0,
-                panEnabled: _tool == CanvasTool.pan,
-                scaleEnabled: true,
+              child: ZoomablePageViewport(
+                controller: _zoomController,
+                contentSize: const Size(_boardExtent, _boardExtent),
+                singleFingerPanEnabled: false,
+                autoFitOnFirstLayout: false,
+                doubleTapZoomEnabled: false,
+                onMultitouchGestureStart: () =>
+                    _canvasKey.currentState?.cancelActiveTouchStroke(),
                 child: HandwritingCanvasWidget(
                   key: _canvasKey,
                   width: _boardExtent,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
@@ -119,6 +120,10 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   // Low-latency ValueNotifiers avoid rebuilding the widget tree during stylus move.
   final ValueNotifier<StrokeModel?> _activeStrokeNotifier = ValueNotifier(null);
   final ValueNotifier<List<Offset>> _lassoPointsNotifier = ValueNotifier(const []);
+
+  // Strict pointer-ID routing maps for Wacom EMR stylus vs finger touch.
+  final Map<int, Offset> _activeStylusPointers = {};
+  final Map<int, Offset> _activeTouchPointers = {};
 
   int? _activePointerId;
   PointerDeviceKind? _activePointerKind;
@@ -371,6 +376,21 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerDown(PointerDownEvent event) {
+    if (kDebugMode) {
+      debugPrint(
+        '[NotesByUtsav/Canvas] onPointerDown kind=${event.kind.name} '
+        'pointer=${event.pointer} stylusOnly=${widget.palmRejectionStylusOnly}',
+      );
+    }
+
+    if (_isStylus(event)) {
+      _activeStylusPointers[event.pointer] = event.localPosition;
+    } else if (event.kind == PointerDeviceKind.touch) {
+      _activeTouchPointers[event.pointer] = event.localPosition;
+      // Strict stylus-only mode: touch NEVER starts a stroke.
+      if (widget.palmRejectionStylusOnly) return;
+    }
+
     // Allow S Pen writing even while Pan tool is selected for effortless GoodNotes flow!
     if (widget.activeTool == CanvasTool.pan && !_isStylus(event)) return;
     if (!_isAllowedInput(event)) return;
@@ -470,9 +490,17 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerMove(PointerMoveEvent event) {
-    if (event.kind == PointerDeviceKind.touch && widget.palmRejectionStylusOnly) {
-      cancelActiveTouchStroke();
-      return;
+    if (_isStylus(event)) {
+      if (!_activeStylusPointers.containsKey(event.pointer)) return;
+      _activeStylusPointers[event.pointer] = event.localPosition;
+    } else if (event.kind == PointerDeviceKind.touch) {
+      if (_activeTouchPointers.containsKey(event.pointer)) {
+        _activeTouchPointers[event.pointer] = event.localPosition;
+      }
+      if (widget.palmRejectionStylusOnly) {
+        cancelActiveTouchStroke();
+        return;
+      }
     }
     if (event.pointer != _activePointerId) return;
     if (widget.isMultitouchNavigating && _activePointerKind == PointerDeviceKind.touch) {
@@ -561,9 +589,14 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerUp(PointerEvent event) {
-    if (event.kind == PointerDeviceKind.touch && widget.palmRejectionStylusOnly) {
-      cancelActiveTouchStroke();
-      return;
+    if (_isStylus(event)) {
+      _activeStylusPointers.remove(event.pointer);
+    } else if (event.kind == PointerDeviceKind.touch) {
+      _activeTouchPointers.remove(event.pointer);
+      if (widget.palmRejectionStylusOnly) {
+        cancelActiveTouchStroke();
+        return;
+      }
     }
     if (event.pointer != _activePointerId) return;
     _holdTimer?.cancel();

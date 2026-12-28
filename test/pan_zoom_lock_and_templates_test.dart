@@ -20,92 +20,151 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 
-  group('v1.2.1 — Strict S Pen Writing + One-Finger Panning', () {
-    testWidgets('Touch events do not create strokes and do pan viewport in stylus-only mode', (tester) async {
-      tester.view.physicalSize = const Size(1000, 700);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  group('v1.2.2 — Strict Wacom EMR S Pen Filtering & Two-Finger Pan/Zoom', () {
+    testWidgets(
+      '1-finger touch creates 0 strokes and 0 pan/zoom; 2-finger touch pans & zooms (or pans only when locked); stylus draws normally',
+      (tester) async {
+        tester.view.physicalSize = const Size(1000, 700);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      final zoomController = ZoomViewportController(
-        initial: const ZoomTransformState(scale: 1.5, offset: Offset.zero),
-      );
-      addTearDown(zoomController.dispose);
+        final zoomController = ZoomViewportController(
+          initial: const ZoomTransformState(scale: 1.5, offset: Offset.zero),
+        );
+        addTearDown(zoomController.dispose);
 
-      List<StrokeModel> recordedStrokes = [];
+        List<StrokeModel> recordedStrokes = [];
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SizedBox(
-              width: 1000,
-              height: 700,
-              child: ZoomablePageViewport(
-                controller: zoomController,
-                contentSize: const Size(794, 1123),
-                singleFingerPanEnabled: true,
-                autoFitOnFirstLayout: false,
-                child: HandwritingCanvasWidget(
-                  width: 794,
-                  height: 1123,
-                  paperType: PaperType.ruled,
-                  paperColor: const Color(0xFFFCFBF7),
-                  strokes: recordedStrokes,
-                  elements: const [],
-                  activeTool: CanvasTool.pen,
-                  penType: PenType.fountain,
-                  penColor: const Color(0xFF1A2347),
-                  penThickness: 2.8,
-                  penOpacity: 1.0,
-                  pressureResponse: 0.7,
-                  smoothing: 0.45,
-                  palmRejectionStylusOnly: true,
-                  autoShapeHoldEnabled: false,
-                  selectedShapeType: ShapeType.none,
-                  lineStyle: StrokeLineStyle.solid,
-                  onChanged: (strokes, _) => recordedStrokes = strokes,
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 1000,
+                height: 700,
+                child: ZoomablePageViewport(
+                  controller: zoomController,
+                  contentSize: const Size(794, 1123),
+                  singleFingerPanEnabled: false,
+                  autoFitOnFirstLayout: false,
+                  doubleTapZoomEnabled: false,
+                  child: HandwritingCanvasWidget(
+                    width: 794,
+                    height: 1123,
+                    paperType: PaperType.ruled,
+                    paperColor: const Color(0xFFFCFBF7),
+                    strokes: recordedStrokes,
+                    elements: const [],
+                    activeTool: CanvasTool.pen,
+                    penType: PenType.fountain,
+                    penColor: const Color(0xFF1A2347),
+                    penThickness: 2.8,
+                    penOpacity: 1.0,
+                    pressureResponse: 0.7,
+                    smoothing: 0.45,
+                    palmRejectionStylusOnly: true,
+                    autoShapeHoldEnabled: false,
+                    selectedShapeType: ShapeType.none,
+                    lineStyle: StrokeLineStyle.solid,
+                    onChanged: (strokes, _) => recordedStrokes = strokes,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      final initialOffset = zoomController.offset;
+        final initialOffset = zoomController.offset;
+        final initialScale = zoomController.scale;
 
-      // 1. Single-finger touch drag: MUST pan viewport and create ZERO strokes.
-      final touchGesture = await tester.startGesture(
-        const Offset(300, 300),
-        kind: PointerDeviceKind.touch,
-      );
-      await touchGesture.moveBy(const Offset(-80, -60));
-      await touchGesture.up();
-      await tester.pump();
+        // 1. Single-finger touch down/move/up: 0 strokes AND 0 pan/zoom delta.
+        final singleFinger = await tester.startGesture(
+          const Offset(300, 300),
+          kind: PointerDeviceKind.touch,
+        );
+        await singleFinger.moveBy(const Offset(-80, -60));
+        await singleFinger.up();
+        await tester.pump();
 
-      expect(recordedStrokes, isEmpty);
-      expect(zoomController.offset.dx, closeTo(initialOffset.dx - 80, 0.5));
-      expect(zoomController.offset.dy, closeTo(initialOffset.dy - 60, 0.5));
+        expect(recordedStrokes, isEmpty);
+        expect(zoomController.offset.dx, closeTo(initialOffset.dx, 0.01));
+        expect(zoomController.offset.dy, closeTo(initialOffset.dy, 0.01));
+        expect(zoomController.scale, closeTo(initialScale, 0.001));
 
-      final offsetAfterPan = zoomController.offset;
+        // 2. Two-finger touch when UNLOCKED: pans AND pinch-zooms, 0 strokes.
+        final finger1 = await tester.startGesture(
+          const Offset(300, 300),
+          kind: PointerDeviceKind.touch,
+          pointer: 10,
+        );
+        final finger2 = await tester.startGesture(
+          const Offset(400, 300),
+          kind: PointerDeviceKind.touch,
+          pointer: 11,
+        );
+        // Spread fingers apart (span 100 -> 160) AND shift midpoint (-20, -15)
+        await finger1.moveTo(const Offset(250, 285));
+        await finger2.moveTo(const Offset(410, 285));
+        await finger1.up();
+        await finger2.up();
+        await tester.pump();
 
-      // 2. Stylus drag: MUST create a stroke and MUST NOT pan viewport.
-      final stylusGesture = await tester.startGesture(
-        const Offset(250, 250),
-        kind: PointerDeviceKind.stylus,
-      );
-      await stylusGesture.moveBy(const Offset(60, 40));
-      await stylusGesture.up();
-      await tester.pump();
+        expect(recordedStrokes, isEmpty);
+        expect(zoomController.scale, greaterThan(initialScale + 0.5));
 
-      expect(recordedStrokes.length, 1);
-      expect(recordedStrokes.first.points.length, greaterThanOrEqualTo(2));
-      expect(zoomController.offset.dx, closeTo(offsetAfterPan.dx, 0.01));
-      expect(zoomController.offset.dy, closeTo(offsetAfterPan.dy, 0.01));
-    });
+        // 3. Two-finger touch when LOCKED: pans ONLY, scale stays frozen!
+        zoomController.setZoomLocked(true, scale: 2.0);
+        final lockedScaleBefore = zoomController.scale;
+        final lockedOffsetBefore = zoomController.offset;
+
+        final lf1 = await tester.startGesture(
+          const Offset(300, 300),
+          kind: PointerDeviceKind.touch,
+          pointer: 20,
+        );
+        final lf2 = await tester.startGesture(
+          const Offset(400, 300),
+          kind: PointerDeviceKind.touch,
+          pointer: 21,
+        );
+        // Try both pinching (span 100 -> 200) and translating midpoint (-40, -30)
+        await lf1.moveTo(const Offset(210, 270));
+        await lf2.moveTo(const Offset(410, 270));
+        await lf1.up();
+        await lf2.up();
+        await tester.pump();
+
+        expect(recordedStrokes, isEmpty);
+        expect(zoomController.scale, closeTo(lockedScaleBefore, 0.001));
+        expect(
+          (zoomController.offset - lockedOffsetBefore).distance,
+          greaterThan(20.0),
+        );
+
+        final offsetBeforeStylus = zoomController.offset;
+        final scaleBeforeStylus = zoomController.scale;
+
+        // 4. Stylus down/move/up: creates a stroke normally, 0 pan/zoom delta.
+        final stylusGesture = await tester.startGesture(
+          const Offset(250, 250),
+          kind: PointerDeviceKind.stylus,
+          pointer: 30,
+        );
+        await stylusGesture.moveBy(const Offset(60, 40));
+        await stylusGesture.up();
+        await tester.pump();
+
+        expect(recordedStrokes.length, 1);
+        expect(recordedStrokes.first.points.length, greaterThanOrEqualTo(2));
+        expect(zoomController.offset.dx, closeTo(offsetBeforeStylus.dx, 0.01));
+        expect(zoomController.offset.dy, closeTo(offsetBeforeStylus.dy, 0.01));
+        expect(zoomController.scale, closeTo(scaleBeforeStylus, 0.001));
+      },
+    );
   });
 
-  group('v1.2.1 — Lock Zoom & Quick Zoom Presets', () {
+  group('v1.2.2 — Lock Zoom & Quick Zoom Presets', () {
     test('Lock Zoom blocks pinch scale changes and double-tap while allowing pan', () {
       final ctrl = ZoomViewportController(
         initial: const ZoomTransformState(scale: 1.5, offset: Offset.zero),
@@ -159,27 +218,40 @@ void main() {
       expect(ctrl.zoomPercent, 500);
     });
 
-    test('AppSettings persists isZoomLocked and lockedScale with safe v1.2.0 upgrade defaults', () async {
+    test('AppSettings defaults palmRejectionStylusOnly to true and persists Lock Zoom state', () async {
       SharedPreferences.setMockInitialValues({});
 
-      // Legacy JSON without v1.2.1 keys defaults safely.
-      final legacy = AppSettings.fromJson(const {'defaultPenThickness': 3.0});
+      // Fresh defaults & legacy v1.2.1 settings migrate to stylus-only ON.
+      const fresh = AppSettings();
+      expect(fresh.palmRejectionStylusOnly, isTrue);
+
+      final legacy = AppSettings.fromJson(const {
+        'defaultPenThickness': 3.0,
+        'palmRejectionStylusOnly': false,
+      });
+      expect(legacy.palmRejectionStylusOnly, isTrue);
       expect(legacy.isZoomLocked, isFalse);
       expect(legacy.lockedScale, 1.0);
 
+      // Explicit v2 user toggle to false is respected across restarts.
       final s1 = SettingsController();
       await s1.load();
       await s1.update(
-        s1.settings.copyWith(isZoomLocked: true, lockedScale: 2.0),
+        s1.settings.copyWith(
+          palmRejectionStylusOnly: false,
+          isZoomLocked: true,
+          lockedScale: 2.0,
+        ),
       );
 
       final s2 = SettingsController();
       await s2.load();
+      expect(s2.settings.palmRejectionStylusOnly, isFalse);
       expect(s2.settings.isZoomLocked, isTrue);
       expect(s2.settings.lockedScale, closeTo(2.0, 0.001));
     });
 
-    testWidgets('NotebookEditorScreen Lock Zoom button and preset menu update & persist state', (tester) async {
+    testWidgets('NotebookEditorScreen S Pen toggle, Lock Zoom button, and preset menu update & persist state', (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -195,7 +267,7 @@ void main() {
       late AudioNoteController audioController;
 
       await tester.runAsync(() async {
-        tmpDir = await Directory.systemTemp.createTemp('nbu_v121_zoom_lock_');
+        tmpDir = await Directory.systemTemp.createTemp('nbu_v122_zoom_lock_');
         db = AppDatabase(
           factory: databaseFactoryFfiNoIsolate,
           customPath: p.join(tmpDir.path, 'zoom_lock.db'),
@@ -234,9 +306,12 @@ void main() {
 
       final lockBtn = find.byKey(const ValueKey('zoom_lock_toggle_btn'));
       final presetBtn = find.byKey(const ValueKey('zoom_preset_menu_btn'));
+      final stylusBtn = find.byKey(const ValueKey('stylus_only_toggle_btn'));
       for (var i = 0; i < 30; i++) {
         await tester.pump(const Duration(milliseconds: 50));
-        if (lockBtn.evaluate().isNotEmpty && presetBtn.evaluate().isNotEmpty) {
+        if (lockBtn.evaluate().isNotEmpty &&
+            presetBtn.evaluate().isNotEmpty &&
+            stylusBtn.evaluate().isNotEmpty) {
           break;
         }
         await tester.runAsync(
@@ -246,6 +321,8 @@ void main() {
 
       expect(lockBtn, findsOneWidget);
       expect(presetBtn, findsOneWidget);
+      expect(stylusBtn, findsOneWidget);
+      expect(find.text('S Pen'), findsOneWidget);
       expect(find.byIcon(Icons.lock_open_rounded), findsOneWidget);
 
       // Lock zoom
@@ -270,7 +347,7 @@ void main() {
     });
   });
 
-  group('v1.2.1 — Built-In Template & Preset Layout Integrity', () {
+  group('v1.2.2 — Built-In Template & Preset Layout Integrity', () {
     test('All 40 built-in templates render cleanly across portrait, landscape, A5, and preview sizes', () {
       const testSizes = [
         Size(794, 1123), // A4 portrait

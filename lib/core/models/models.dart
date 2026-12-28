@@ -316,7 +316,7 @@ class AppSettings {
     this.defaultPenThickness = 2.8,
     this.pressureSensitivity = 0.70,
     this.smoothing = 0.45,
-    this.palmRejectionStylusOnly = false,
+    this.palmRejectionStylusOnly = true,
     this.autoShapeHoldEnabled = true,
     this.autoCloudSync = true,
     this.cloudConsentGranted = false,
@@ -335,6 +335,7 @@ class AppSettings {
     this.softKeyboardSuppressed = false,
     this.isZoomLocked = false,
     this.lockedScale = 1.0,
+    this.settingsSchemaVersion = 2,
   });
 
   final ThemeMode themeMode;
@@ -368,6 +369,7 @@ class AppSettings {
   final bool softKeyboardSuppressed;
   final bool isZoomLocked;
   final double lockedScale;
+  final int settingsSchemaVersion;
 
   List<PenPreset> get effectiveFavoritePens =>
       favoritePens.isEmpty ? PenPreset.defaults() : favoritePens;
@@ -404,6 +406,7 @@ class AppSettings {
     bool? softKeyboardSuppressed,
     bool? isZoomLocked,
     double? lockedScale,
+    int? settingsSchemaVersion,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -444,6 +447,8 @@ class AppSettings {
           softKeyboardSuppressed ?? this.softKeyboardSuppressed,
       isZoomLocked: isZoomLocked ?? this.isZoomLocked,
       lockedScale: lockedScale ?? this.lockedScale,
+      settingsSchemaVersion:
+          settingsSchemaVersion ?? this.settingsSchemaVersion,
     );
   }
 
@@ -479,6 +484,7 @@ class AppSettings {
         'softKeyboardSuppressed': softKeyboardSuppressed,
         'isZoomLocked': isZoomLocked,
         'lockedScale': lockedScale,
+        'settingsSchemaVersion': settingsSchemaVersion,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -505,7 +511,13 @@ class AppSettings {
       pressureSensitivity:
           (json['pressureSensitivity'] as num?)?.toDouble() ?? 0.70,
       smoothing: (json['smoothing'] as num?)?.toDouble() ?? 0.45,
-      palmRejectionStylusOnly: json['palmRejectionStylusOnly'] as bool? ?? false,
+      // v1.2.2 migration: enable strict S Pen-only palm rejection by default on
+      // fresh installs and upgrades from schema v1 (<= v1.2.1), while honoring
+      // explicit user toggles saved in schema v2+.
+      palmRejectionStylusOnly:
+          ((json['settingsSchemaVersion'] as num?)?.toInt() ?? 1) < 2
+              ? true
+              : (json['palmRejectionStylusOnly'] as bool? ?? true),
       autoShapeHoldEnabled: json['autoShapeHoldEnabled'] as bool? ?? true,
       autoCloudSync: json['autoCloudSync'] as bool? ?? true,
       cloudConsentGranted: json['cloudConsentGranted'] as bool? ?? false,
@@ -531,6 +543,7 @@ class AppSettings {
       isZoomLocked: json['isZoomLocked'] as bool? ?? false,
       lockedScale:
           ((json['lockedScale'] as num?)?.toDouble() ?? 1.0).clamp(0.25, 5.0),
+      settingsSchemaVersion: 2,
     );
   }
 }

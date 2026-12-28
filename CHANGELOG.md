@@ -2,6 +2,19 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [1.2.2] - 2026-12-28
+
+### Fixed
+- **Strict Pointer-ID S Pen Filtering & Two-Finger Pan/Zoom (Samsung Galaxy Tab S10 FE / Wacom EMR)**:
+  - Maintained separate `_activeStylusPointers` and `_activeTouchPointers` maps keyed by `event.pointer` across `HandwritingCanvasWidget`, `ZoomablePageViewport`, and `ZoomWritingWindow`.
+  - **Stylus (`PointerDeviceKind.stylus` / `invertedStylus`)**: Always draws or erases normally with zero viewport pan/zoom interference.
+  - **1-Finger Touch (`_activeTouchPointers.length == 1`)**: Strictly ignored — creates **0 strokes** and produces **0 pan/zoom delta**.
+  - **2-Finger Touch (`_activeTouchPointers.length >= 2`)**: Computes midpoint delta and finger-span ratio directly from `_activeTouchPointers` — pans and pinch-zooms (`25%`–`500%`) when unlocked, and pans only (scale frozen at `lockedScale`) when Lock Zoom is active.
+  - Replaced `InteractiveViewer` in `WhiteboardScreen` with `ZoomablePageViewport` so no overlapping 1-finger touch pan/scale handler remains anywhere on the drawing canvas.
+  - Fixed `ZoomablePageViewport` layout using full-size `Positioned` coordinates so pages taller/wider than the viewport never squash or clip stylus hit-testing.
+  - Enabled strict S Pen-only palm rejection (`palmRejectionStylusOnly = true`) by default (with automatic one-time migration from `<= v1.2.1` settings) and added a 1-tap `S Pen` status/toggle button in the editor toolbar.
+- **Toggleable Pointer Debug HUD**: Added **Show Pointer Debug HUD** in the editor menu (plus `debugPrint` in debug builds) displaying incoming `event.kind`, `event.pointer`, and active stylus/touch counts live on screen for hardware verification.
+
 ## [1.2.1] - 2026-12-27
 
 ### Added & Improved

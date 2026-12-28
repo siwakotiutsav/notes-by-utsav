@@ -1,4 +1,5 @@
 import 'dart:ui' show PointerDeviceKind;
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/material.dart';
 
 /// Immutable transform state for [ZoomablePageViewport].
@@ -289,18 +290,20 @@ class ZoomViewportController extends ValueNotifier<ZoomTransformState> {
   }
 }
 
-/// Professional GoodNotes-inspired multitouch viewport for Android tablets.
+/// Professional GoodNotes-inspired multitouch viewport for Android tablets
+/// (including Wacom EMR passive S Pen tablets like Samsung Galaxy Tab S10 FE).
 ///
-/// Gesture routing guarantees:
-/// - **Stylus / S Pen (`stylus`, `invertedStylus`)**: Always routes directly to
-///   child canvas for writing/erasing; never pans or zooms the viewport.
-/// - **Two-finger touch**: Smooth focal-point pinch zoom (25%–500%) + 2-finger pan
-///   at ALL times, even while Pen/Highlighter/Eraser is selected. Calls
-///   [onMultitouchGestureStart] immediately so any accidental initial touch mark is
-///   cancelled before committing.
-/// - **Single-finger touch when [singleFingerPanEnabled] is true** (e.g., S Pen
-///   palm rejection mode or Pan tool): Smooth 1-finger pan + double-tap zoom.
-/// - **Double-tap (finger only)**: Animates smoothly between Fit-Page and 225%.
+/// Strict pointer-ID routing guarantees:
+/// - **Stylus / S Pen (`stylus`, `invertedStylus`)**: Tracked in
+///   [_activeStylusPointers]; ALWAYS routes directly to child canvas for
+///   writing/erasing and NEVER pans or zooms the viewport.
+/// - **Single-finger touch (`_activeTouchPointers.length == 1`)**: Does NOTHING
+///   (no drawing, no panning) when [singleFingerPanEnabled] is false (default).
+/// - **Two-finger touch (`_activeTouchPointers.length >= 2`)**: Computes the
+///   midpoint delta and distance ratio directly from [_activeTouchPointers]:
+///   - When unlocked: pans AND pinch-zooms smoothly between 25% and 500%.
+///   - When locked (`controller.isZoomLocked`): pans ONLY; scale stays frozen
+///     at `controller.lockedScale`.
 class ZoomablePageViewport extends StatefulWidget {
   const ZoomablePageViewport({
     super.key,
@@ -309,8 +312,10 @@ class ZoomablePageViewport extends StatefulWidget {
     required this.child,
     this.singleFingerPanEnabled = false,
     this.autoFitOnFirstLayout = true,
+    this.doubleTapZoomEnabled = false,
     this.onMultitouchGestureStart,
     this.onMultitouchGestureEnd,
+    this.onPointerDebug,
   });
 
   final ZoomViewportController controller;
@@ -318,8 +323,11 @@ class ZoomablePageViewport extends StatefulWidget {
   final Widget child;
   final bool singleFingerPanEnabled;
   final bool autoFitOnFirstLayout;
+  final bool doubleTapZoomEnabled;
   final VoidCallback? onMultitouchGestureStart;
   final VoidCallback? onMultitouchGestureEnd;
+  final void Function(PointerDeviceKind kind, int pointer, int stylusCount, int touchCount)?
+      onPointerDebug;
 
   @override
   State<ZoomablePageViewport> createState() => _ZoomablePageViewportState();
@@ -331,12 +339,13 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
   Animation<double>? _scaleAnim;
   Animation<Offset>? _offsetAnim;
 
-  final Map<int, Offset> _touchPointers = {};
+  final Map<int, Offset> _activeStylusPointers = {};
+  final Map<int, Offset> _activeTouchPointers = {};
   Offset? _prevFocal;
   double? _prevSpan;
   bool _inPinchGesture = false;
 
-  // Finger double-tap detection (strictly ignores stylus events)
+  // Finger double-tap detection (disabled by default for strict 2-finger touch nav)
   DateTime? _lastFingerTapTime;
   Offset? _lastFingerTapPos;
   Offset? _fingerDownPos;
@@ -380,23 +389,53 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
     _animCtrl.forward(from: 0.0);
   }
 
+  bool _isStylus(PointerEvent event) {
+    return event.kind == PointerDeviceKind.stylus ||
+        event.kind == PointerDeviceKind.invertedStylus;
+  }
+
   bool _isFingerTouch(PointerEvent event) {
     return event.kind == PointerDeviceKind.touch;
   }
 
+  void _emitDebug(PointerEvent event) {
+    if (kDebugMode) {
+      debugPrint(
+        '[NotesByUtsav/Viewport] onPointerDown kind=${event.kind.name} '
+        'pointer=${event.pointer} stylus=${_activeStylusPointers.length} '
+        'touch=${_activeTouchPointers.length}',
+      );
+    }
+    widget.onPointerDebug?.call(
+      event.kind,
+      event.pointer,
+      _activeStylusPointers.length,
+      _activeTouchPointers.length,
+    );
+  }
+
   void _onPointerDown(PointerDownEvent event) {
-    if (!_isFingerTouch(event)) return;
+    if (_isStylus(event)) {
+      _activeStylusPointers[event.pointer] = event.localPosition;
+      _emitDebug(event);
+      return;
+    }
+    if (!_isFingerTouch(event)) {
+      _emitDebug(event);
+      return;
+    }
     _animCtrl.stop();
 
-    _touchPointers[event.pointer] = event.localPosition;
+    _activeTouchPointers[event.pointer] = event.localPosition;
+    _emitDebug(event);
 
-    if (_touchPointers.length == 1) {
+    if (_activeTouchPointers.length == 1) {
       _fingerDownPos = event.localPosition;
       _fingerMovedTooFar = false;
       _prevFocal = event.localPosition;
       _prevSpan = null;
-    } else if (_touchPointers.length >= 2) {
-      // Immediately enter multitouch pinch/pan and cancel any accidental touch stroke!
+    } else if (_activeTouchPointers.length >= 2) {
+      // Immediately enter 2-finger pan/zoom and cancel any accidental touch mark.
       if (!_inPinchGesture) {
         _inPinchGesture = true;
         widget.onMultitouchGestureStart?.call();
@@ -407,13 +446,19 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
+    if (_isStylus(event)) {
+      if (_activeStylusPointers.containsKey(event.pointer)) {
+        _activeStylusPointers[event.pointer] = event.localPosition;
+      }
+      return;
+    }
     if (!_isFingerTouch(event)) return;
-    if (!_touchPointers.containsKey(event.pointer)) return;
+    if (!_activeTouchPointers.containsKey(event.pointer)) return;
 
-    _touchPointers[event.pointer] = event.localPosition;
+    _activeTouchPointers[event.pointer] = event.localPosition;
 
-    if (_touchPointers.length >= 2) {
-      final pts = _touchPointers.values.toList();
+    if (_activeTouchPointers.length >= 2) {
+      final pts = _activeTouchPointers.values.toList(growable: false);
       final focal = (pts[0] + pts[1]) * 0.5;
       final span = (pts[0] - pts[1]).distance.clamp(10.0, double.infinity);
 
@@ -433,7 +478,8 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
       return;
     }
 
-    // Single finger tracking
+    // Single finger tracking: when singleFingerPanEnabled is false (default),
+    // 1-finger touch does NOTHING (no drawing, no panning).
     if (_fingerDownPos != null &&
         (event.localPosition - _fingerDownPos!).distance > 12.0) {
       _fingerMovedTooFar = true;
@@ -451,16 +497,20 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
   }
 
   void _onPointerUpOrCancel(PointerEvent event) {
+    if (_isStylus(event)) {
+      _activeStylusPointers.remove(event.pointer);
+      return;
+    }
     if (!_isFingerTouch(event)) return;
     final wasSingleQuickTap =
-        _touchPointers.length == 1 && !_fingerMovedTooFar && !_inPinchGesture;
+        _activeTouchPointers.length == 1 && !_fingerMovedTooFar && !_inPinchGesture;
 
-    _touchPointers.remove(event.pointer);
+    _activeTouchPointers.remove(event.pointer);
 
-    if (_touchPointers.length >= 2) {
+    if (_activeTouchPointers.length >= 2) {
       _recomputePinchBaseline();
-    } else if (_touchPointers.length == 1) {
-      _prevFocal = _touchPointers.values.first;
+    } else if (_activeTouchPointers.length == 1) {
+      _prevFocal = _activeTouchPointers.values.first;
       _prevSpan = null;
     } else {
       _prevFocal = null;
@@ -476,6 +526,7 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
   }
 
   void _handleFingerTap(Offset pos) {
+    if (!widget.doubleTapZoomEnabled || widget.controller.isZoomLocked) return;
     final now = DateTime.now();
     if (_lastFingerTapTime != null &&
         _lastFingerTapPos != null &&
@@ -483,11 +534,6 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
         (pos - _lastFingerTapPos!).distance < 36.0) {
       _lastFingerTapTime = null;
       _lastFingerTapPos = null;
-      if (widget.controller.isZoomLocked) {
-        _lastFingerTapTime = null;
-        _lastFingerTapPos = null;
-        return;
-      }
       final target = widget.controller.computeDoubleTapTarget(
         focalPoint: pos,
         viewportSize: _viewportSize,
@@ -501,7 +547,7 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
   }
 
   void _recomputePinchBaseline() {
-    final pts = _touchPointers.values.toList();
+    final pts = _activeTouchPointers.values.toList(growable: false);
     if (pts.length >= 2) {
       _prevFocal = (pts[0] + pts[1]) * 0.5;
       _prevSpan = (pts[0] - pts[1]).distance.clamp(10.0, double.infinity);
@@ -532,23 +578,33 @@ class _ZoomablePageViewportState extends State<ZoomablePageViewport>
             onPointerMove: _onPointerMove,
             onPointerUp: _onPointerUpOrCancel,
             onPointerCancel: _onPointerUpOrCancel,
-            child: ValueListenableBuilder<ZoomTransformState>(
-              valueListenable: widget.controller,
-              builder: (context, state, child) {
-                return Transform(
-                  transform: state.toMatrix4(),
-                  alignment: Alignment.topLeft,
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: SizedBox(
-                      width: widget.contentSize.width,
-                      height: widget.contentSize.height,
-                      child: child,
+            // v1.3.0 layout fix: the page is laid out at its FULL content size
+            // (tight Positioned constraints) instead of being clamped to the
+            // viewport by loose constraints. Previously pages taller/wider than
+            // the viewport were squashed (distorting templates) and the lower
+            // part of the page could not receive S Pen input.
+            child: SizedBox.expand(
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    width: widget.contentSize.width,
+                    height: widget.contentSize.height,
+                    child: ValueListenableBuilder<ZoomTransformState>(
+                      valueListenable: widget.controller,
+                      builder: (context, state, child) {
+                        return Transform(
+                          transform: state.toMatrix4(),
+                          child: child,
+                        );
+                      },
+                      child: widget.child,
                     ),
                   ),
-                );
-              },
-              child: widget.child,
+                ],
+              ),
             ),
           ),
         );
