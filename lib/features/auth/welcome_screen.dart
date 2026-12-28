@@ -149,12 +149,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                                       Icon(Icons.info_outline_rounded,
                                           size: 17, color: scheme.onSecondaryContainer),
                                       const SizedBox(width: 6),
-                                      Text(
-                                        'Don\'t see ${_highlightedProvider?.label} in the Android picker?',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 12.5,
-                                          color: scheme.onSecondaryContainer,
+                                      Expanded(
+                                        child: Text(
+                                          'Don\'t see ${_highlightedProvider?.label} in the Android picker?',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12.5,
+                                            color: scheme.onSecondaryContainer,
+                                          ),
                                         ),
                                       ),
                                     ],
