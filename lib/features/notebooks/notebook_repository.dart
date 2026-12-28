@@ -3,14 +3,25 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/database/app_database.dart';
 import '../../core/models/models.dart';
+import '../../core/services/saf_sync_service.dart';
 
 /// Central local-first library controller handling notebooks, folders, pages,
 /// whiteboards, custom templates, version snapshots, open tabs, and trash.
 class LibraryController extends ChangeNotifier {
-  LibraryController({required this.db});
+  LibraryController({required this.db, this.safSync});
 
   static const _uuid = Uuid();
   final AppDatabase db;
+  final SafSyncController? safSync;
+
+  Future<void> _mirrorToSafIfConfigured(String notebookId) async {
+    final saf = safSync;
+    if (saf == null || !saf.isConfigured) return;
+    final nb = await db.getNotebookById(notebookId, _ownerUid);
+    if (nb == null || nb.deletedAt != null) return;
+    final pages = await db.getPagesForNotebook(notebookId, _ownerUid);
+    await saf.mirrorNotebook(nb, pages);
+  }
 
   String _ownerUid = AppDatabase.localOwnerUid;
   String get ownerUid => _ownerUid;
@@ -156,6 +167,7 @@ class LibraryController extends ChangeNotifier {
     }
     registerOpenTab(nbId);
     await refreshAll();
+    await _mirrorToSafIfConfigured(nbId);
     return nb;
   }
 
@@ -209,6 +221,7 @@ class LibraryController extends ChangeNotifier {
       ));
     }
     await refreshAll();
+    await _mirrorToSafIfConfigured(newId);
     return copy;
   }
 
@@ -223,6 +236,7 @@ class LibraryController extends ChangeNotifier {
       syncStatus: SyncStatus.pending,
     ));
     await refreshAll();
+    await _mirrorToSafIfConfigured(updated.id);
   }
 
   Future<void> toggleFavorite(NotebookModel nb) async {
@@ -233,17 +247,20 @@ class LibraryController extends ChangeNotifier {
     openNotebookTabIds.remove(notebookId);
     await db.softDeleteNotebook(notebookId, _ownerUid);
     await refreshAll();
+    await safSync?.deleteMirroredNotebook(notebookId);
   }
 
   Future<void> restoreNotebookFromTrash(String notebookId) async {
     await db.restoreNotebook(notebookId, _ownerUid);
     await refreshAll();
+    await _mirrorToSafIfConfigured(notebookId);
   }
 
   Future<void> permanentlyDeleteNotebook(String notebookId) async {
     openNotebookTabIds.remove(notebookId);
     await db.permanentlyDeleteNotebook(notebookId, _ownerUid);
     await refreshAll();
+    await safSync?.deleteMirroredNotebook(notebookId);
   }
 
   // -------------------- PAGES --------------------
@@ -315,6 +332,7 @@ class LibraryController extends ChangeNotifier {
       version: latestNb.version + 1,
       syncStatus: SyncStatus.pending,
     ));
+    await _mirrorToSafIfConfigured(nb.id);
   }
 
   Future<void> duplicatePage(NotebookModel nb, PageModel source) async {

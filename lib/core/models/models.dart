@@ -335,6 +335,9 @@ class AppSettings {
     this.softKeyboardSuppressed = false,
     this.isZoomLocked = false,
     this.lockedScale = 1.0,
+    this.syncFolderUri = '',
+    this.syncFolderName = '',
+    this.syncFolderProvider = '',
     this.settingsSchemaVersion = 2,
   });
 
@@ -369,6 +372,9 @@ class AppSettings {
   final bool softKeyboardSuppressed;
   final bool isZoomLocked;
   final double lockedScale;
+  final String syncFolderUri;
+  final String syncFolderName;
+  final String syncFolderProvider;
   final int settingsSchemaVersion;
 
   List<PenPreset> get effectiveFavoritePens =>
@@ -406,6 +412,9 @@ class AppSettings {
     bool? softKeyboardSuppressed,
     bool? isZoomLocked,
     double? lockedScale,
+    String? syncFolderUri,
+    String? syncFolderName,
+    String? syncFolderProvider,
     int? settingsSchemaVersion,
   }) {
     return AppSettings(
@@ -447,6 +456,9 @@ class AppSettings {
           softKeyboardSuppressed ?? this.softKeyboardSuppressed,
       isZoomLocked: isZoomLocked ?? this.isZoomLocked,
       lockedScale: lockedScale ?? this.lockedScale,
+      syncFolderUri: syncFolderUri ?? this.syncFolderUri,
+      syncFolderName: syncFolderName ?? this.syncFolderName,
+      syncFolderProvider: syncFolderProvider ?? this.syncFolderProvider,
       settingsSchemaVersion:
           settingsSchemaVersion ?? this.settingsSchemaVersion,
     );
@@ -484,6 +496,9 @@ class AppSettings {
         'softKeyboardSuppressed': softKeyboardSuppressed,
         'isZoomLocked': isZoomLocked,
         'lockedScale': lockedScale,
+        'syncFolderUri': syncFolderUri,
+        'syncFolderName': syncFolderName,
+        'syncFolderProvider': syncFolderProvider,
         'settingsSchemaVersion': settingsSchemaVersion,
       };
 
@@ -543,6 +558,9 @@ class AppSettings {
       isZoomLocked: json['isZoomLocked'] as bool? ?? false,
       lockedScale:
           ((json['lockedScale'] as num?)?.toDouble() ?? 1.0).clamp(0.25, 5.0),
+      syncFolderUri: json['syncFolderUri'] as String? ?? '',
+      syncFolderName: json['syncFolderName'] as String? ?? '',
+      syncFolderProvider: json['syncFolderProvider'] as String? ?? '',
       settingsSchemaVersion: 2,
     );
   }

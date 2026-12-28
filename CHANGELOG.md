@@ -2,6 +2,23 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [2.0.0] - 2026-12-28
+
+### Added
+- **Welcome Screen & Persistent SAF Sync Folder Setup**:
+  - Redesigned first-launch Welcome Screen with three clear storage/sync choices — **Google Drive**, **OneDrive**, and **Local / Synced Folder** — plus a **"Skip / Use Local Storage"** option so users can start writing immediately.
+  - Native Android Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission` via `androidx.documentfile`) persists folder write access across app restarts and automatically mirrors `.nbu.json` note files on create, edit, and delete.
+  - Includes concise 2-step guidance for linking a local folder (e.g., `Documents/NotesSync`) via **FolderSync**, **Autosync**, or **Syncthing** when Google Drive / OneDrive doesn't appear directly in Android's folder picker.
+  - Graceful `SafPermissionException` handling with a 1-tap **Re-pick Folder** prompt and full management inside **Settings → Sync Folder (Android SAF)**.
+- **One-Finger Toggle: "Pan Only" vs. "Finger Draw" (Wacom EMR / Galaxy Tab S10 FE)**:
+  - Persistent two-state toggle directly in the editor toolbar (`Pan Only` / `Finger Draw`) and in **Settings → Writing & S Pen**.
+  - **Pan Only (Default ON)**: S Pen (`stylus` / `invertedStylus`) draws and erases normally; 1 finger smoothly pans the page (0 accidental ink); 2 fingers pan and pinch-to-zoom.
+  - **Finger Draw (OFF)**: Both S Pen and 1-finger touch draw strokes normally while 2 fingers still pan and zoom.
+  - Enforced via strict pointer-ID routing (`_activeStylusPointers` / `_activeTouchPointers`) with zero overlapping `InteractiveViewer` or 1-finger `GestureDetector` conflicts.
+- **Simple Lock / Unlock Zoom Toggle**:
+  - Tap the Lock Zoom button (`Icons.lock_open` / `Icons.lock`) next to the zoom percentage indicator to freeze the exact current zoom level (e.g., `185%`, `300%`).
+  - While locked, 2-finger pinch cannot change scale while both 1-finger pan (in Pan Only mode) and 2-finger pan continue working normally. Persisted across sessions.
+
 ## [1.2.2] - 2026-12-28
 
 ### Fixed

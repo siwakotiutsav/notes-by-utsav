@@ -405,8 +405,8 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     setState(() {});
     _showBriefBanner(
       next
-          ? 'S Pen Only ON — 1-finger ignored, 2 fingers pan/zoom'
-          : 'Finger Drawing Allowed — Touch & S Pen both draw',
+          ? 'Pan Only ON — 1 finger pans, S Pen draws'
+          : 'Finger Draw ON — 1 finger & S Pen both draw',
     );
   }
 
@@ -1618,7 +1618,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
             builder: (context, constraints) => ZoomablePageViewport(
               controller: _zoomController,
               contentSize: _displaySize(pg),
-              singleFingerPanEnabled: false,
+              singleFingerPanEnabled: _stylusOnly || _activeTool == CanvasTool.pan,
               doubleTapZoomEnabled: false,
               onPointerDebug: _handlePointerDebug,
               onMultitouchGestureStart: () {
@@ -1641,7 +1641,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         return ZoomablePageViewport(
           controller: _zoomController,
           contentSize: _displaySize(activePage),
-          singleFingerPanEnabled: false,
+          singleFingerPanEnabled: _stylusOnly || _activeTool == CanvasTool.pan,
           doubleTapZoomEnabled: false,
           onPointerDebug: _handlePointerDebug,
           onMultitouchGestureStart: () {
@@ -1850,11 +1850,11 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               selected: false,
               onTap: () => _handlePenEraserShortcut(fromHardwareButton: false),
             ),
-            // One-Tap S Pen Only / Palm Rejection Toggle (default ON for tablets)
+            // One-Tap One-Finger Toggle: "Pan Only" (S Pen draws) vs. "Allow Drawing"
             Tooltip(
               message: _stylusOnly
-                  ? 'S Pen Only ON — 1-finger touch ignored, 2 fingers pan/zoom (Tap to allow finger drawing)'
-                  : 'Finger Drawing Allowed — Tap to enable strict S Pen Only mode',
+                  ? 'Pan Only (Default) — 1 finger pans page, S Pen draws/erases. Tap to allow finger drawing.'
+                  : 'Finger Draw — Both S Pen and 1 finger draw. Tap to switch to Pan Only.',
               child: InkWell(
                 key: const ValueKey('stylus_only_toggle_btn'),
                 borderRadius: BorderRadius.circular(10),
@@ -1862,19 +1862,16 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 150),
                   margin: const EdgeInsets.symmetric(horizontal: 3),
-                  padding: EdgeInsets.symmetric(
-                    horizontal: _stylusOnly ? 9 : 8,
-                    vertical: 7,
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
                   decoration: BoxDecoration(
                     color: _stylusOnly
                         ? const Color(0xFF2E7D6B).withValues(alpha: 0.18)
-                        : Colors.transparent,
+                        : scheme.secondaryContainer.withValues(alpha: 0.45),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: _stylusOnly
                           ? const Color(0xFF2E7D6B)
-                          : Colors.transparent,
+                          : scheme.outline.withValues(alpha: 0.45),
                       width: 1.3,
                     ),
                   ),
@@ -1883,24 +1880,24 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                     children: [
                       Icon(
                         _stylusOnly
-                            ? Icons.edit_off_outlined
+                            ? Icons.pan_tool_alt_outlined
                             : Icons.touch_app_outlined,
                         size: 19,
                         color: _stylusOnly
                             ? const Color(0xFF2E7D6B)
                             : scheme.onSurface,
                       ),
-                      if (_stylusOnly) ...[
-                        const SizedBox(width: 4),
-                        const Text(
-                          'S Pen',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF2E7D6B),
-                          ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _stylusOnly ? 'Pan Only' : 'Finger Draw',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: _stylusOnly
+                              ? const Color(0xFF2E7D6B)
+                              : scheme.onSurface,
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/branding/app_branding.dart';
 import '../../core/models/models.dart';
+import '../../core/services/saf_sync_service.dart';
 import '../../core/services/settings_service.dart';
 import '../../core/services/soft_keyboard_service.dart';
 import '../audio/audio_note_service.dart';
@@ -60,6 +61,7 @@ class HomeDashboardScreen extends StatefulWidget {
     super.key,
     required this.settingsController,
     this.softKeyboardController,
+    this.safSyncController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -71,6 +73,7 @@ class HomeDashboardScreen extends StatefulWidget {
 
   final SettingsController settingsController;
   final SoftKeyboardController? softKeyboardController;
+  final SafSyncController? safSyncController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -805,6 +808,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         return SettingsView(
           settingsController: widget.settingsController,
           softKeyboardController: widget.softKeyboardController,
+          safSyncController: widget.safSyncController,
           authController: widget.authController,
           libraryController: widget.libraryController,
           syncController: widget.syncController,

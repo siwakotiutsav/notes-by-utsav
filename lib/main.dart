@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'core/branding/app_branding.dart';
 import 'core/database/app_database.dart';
+import 'core/services/saf_sync_service.dart';
 import 'core/services/settings_service.dart';
 import 'core/services/soft_keyboard_service.dart';
 import 'core/services/stylus_platform_service.dart';
@@ -28,11 +29,15 @@ Future<void> main() async {
       SoftKeyboardController(settingsController: settingsController);
   await softKeyboardController.applyPersistedPreference();
 
+  final safSyncController =
+      SafSyncController(settingsController: settingsController);
+  await safSyncController.verifyPersistedAccess();
+
   final db = AppDatabase();
   final authController = AuthController();
   await authController.initialize();
 
-  final libraryController = LibraryController(db: db);
+  final libraryController = LibraryController(db: db, safSync: safSyncController);
   await libraryController.setActiveOwner(authController.activeOwnerUid);
 
   final syncController = CloudSyncController(db: db);
@@ -59,6 +64,7 @@ Future<void> main() async {
   runApp(NotesByUtsavApp(
     settingsController: settingsController,
     softKeyboardController: softKeyboardController,
+    safSyncController: safSyncController,
     authController: authController,
     libraryController: libraryController,
     syncController: syncController,
@@ -73,6 +79,7 @@ class NotesByUtsavApp extends StatefulWidget {
     super.key,
     required this.settingsController,
     required this.softKeyboardController,
+    required this.safSyncController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -83,6 +90,7 @@ class NotesByUtsavApp extends StatefulWidget {
 
   final SettingsController settingsController;
   final SoftKeyboardController softKeyboardController;
+  final SafSyncController safSyncController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -192,6 +200,7 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp>
               : !s.hasCompletedOnboarding
                   ? WelcomeScreen(
                       auth: widget.authController,
+                      safSync: widget.safSyncController,
                       onContinueOffline: () async {
                         await widget.settingsController
                             .update(s.copyWith(hasCompletedOnboarding: true));
@@ -207,6 +216,7 @@ class _NotesByUtsavAppState extends State<NotesByUtsavApp>
                   : HomeDashboardScreen(
                       settingsController: widget.settingsController,
                       softKeyboardController: widget.softKeyboardController,
+                      safSyncController: widget.safSyncController,
                       authController: widget.authController,
                       libraryController: widget.libraryController,
                       syncController: widget.syncController,

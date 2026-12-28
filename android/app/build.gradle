@@ -72,6 +72,10 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    implementation "androidx.documentfile:documentfile:1.0.1"
+}
+
 if (file("google-services.json").exists()) {
     apply plugin: "com.google.gms.google-services"
 }

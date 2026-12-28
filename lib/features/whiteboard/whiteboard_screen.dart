@@ -314,7 +314,9 @@ class _WhiteboardScreenState extends State<WhiteboardScreen> {
               child: ZoomablePageViewport(
                 controller: _zoomController,
                 contentSize: const Size(_boardExtent, _boardExtent),
-                singleFingerPanEnabled: false,
+                singleFingerPanEnabled:
+                    widget.settings.palmRejectionStylusOnly ||
+                        _tool == CanvasTool.pan,
                 autoFitOnFirstLayout: false,
                 doubleTapZoomEnabled: false,
                 onMultitouchGestureStart: () =>

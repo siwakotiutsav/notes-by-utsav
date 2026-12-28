@@ -18,6 +18,7 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import androidx.documentfile.provider.DocumentFile
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -37,7 +38,9 @@ class MainActivity : FlutterFragmentActivity() {
     private val stylusChannel = "com.utsav.notesbyutsav/stylus"
     private val keyboardChannel = "com.utsav.notesbyutsav/keyboard"
     private val updaterChannel = "com.utsav.notesbyutsav/updater"
+    private val safChannel = "com.utsav.notesbyutsav/saf_sync"
     private var stylusMethodChannel: MethodChannel? = null
+    private var pendingSafResult: MethodChannel.Result? = null
     private var unbufferedStylusEnabled: Boolean = true
     private var softKeyboardSuppressed: Boolean = false
     private var stylusPrimaryButtonDown: Boolean = false
@@ -48,6 +51,7 @@ class MainActivity : FlutterFragmentActivity() {
         private const val KEYCODE_STYLUS_PRIMARY = 308
         private const val MIN_DOUBLE_PRESS_MS = 65L
         private const val MAX_DOUBLE_PRESS_MS = 420L
+        private const val REQUEST_CODE_OPEN_DOCUMENT_TREE = 42071
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -185,6 +189,152 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, safChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickSyncFolder" -> {
+                        if (pendingSafResult != null) {
+                            result.error("SAF_BUSY", "A folder picker is already open.", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingSafResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                            )
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQUEST_CODE_OPEN_DOCUMENT_TREE)
+                    }
+                    "hasPersistedPermission" -> {
+                        val treeUriStr = call.argument<String>("treeUri")
+                        if (treeUriStr.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            result.success(checkSafTreePermission(treeUriStr))
+                        }
+                    }
+                    "writeNoteFile" -> {
+                        val treeUriStr = call.argument<String>("treeUri")
+                        val fileName = call.argument<String>("fileName")
+                        val content = call.argument<String>("content") ?: ""
+                        if (treeUriStr.isNullOrBlank() || fileName.isNullOrBlank()) {
+                            result.error("SAF_INVALID_ARGS", "Missing treeUri or fileName.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            writeSafNoteFile(treeUriStr, fileName, content)
+                            result.success(true)
+                        } catch (e: SecurityException) {
+                            result.error("SAF_PERMISSION_REVOKED", e.message ?: "Folder permission revoked.", null)
+                        } catch (e: Exception) {
+                            result.error("SAF_WRITE_ERROR", e.message ?: "Could not write note file.", null)
+                        }
+                    }
+                    "deleteNoteFile" -> {
+                        val treeUriStr = call.argument<String>("treeUri")
+                        val fileName = call.argument<String>("fileName")
+                        if (treeUriStr.isNullOrBlank() || fileName.isNullOrBlank()) {
+                            result.error("SAF_INVALID_ARGS", "Missing treeUri or fileName.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            deleteSafNoteFile(treeUriStr, fileName)
+                            result.success(true)
+                        } catch (e: SecurityException) {
+                            result.error("SAF_PERMISSION_REVOKED", e.message ?: "Folder permission revoked.", null)
+                        } catch (e: Exception) {
+                            result.error("SAF_DELETE_ERROR", e.message ?: "Could not delete note file.", null)
+                        }
+                    }
+                    "releaseSyncFolder" -> {
+                        val treeUriStr = call.argument<String>("treeUri")
+                        if (!treeUriStr.isNullOrBlank()) {
+                            try {
+                                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                contentResolver.releasePersistableUriPermission(Uri.parse(treeUriStr), flags)
+                            } catch (_: Exception) {
+                                // Safely ignore if permission was already released.
+                            }
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQUEST_CODE_OPEN_DOCUMENT_TREE) {
+            val callback = pendingSafResult
+            pendingSafResult = null
+            if (resultCode == RESULT_OK && data?.data != null) {
+                val treeUri = data.data!!
+                val takeFlags = (data.flags and
+                    (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                    .let { if (it == 0) Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION else it }
+                try {
+                    contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+                } catch (_: SecurityException) {
+                    // Some providers grant temporary access even if persistable flag is omitted.
+                }
+                val doc = DocumentFile.fromTreeUri(this, treeUri)
+                val displayName = doc?.name ?: treeUri.lastPathSegment ?: "Sync Folder"
+                callback?.success(
+                    mapOf(
+                        "uri" to treeUri.toString(),
+                        "displayName" to displayName,
+                    )
+                )
+            } else {
+                callback?.success(null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun checkSafTreePermission(treeUriStr: String): Boolean {
+        return try {
+            val uri = Uri.parse(treeUriStr)
+            val hasGrant = contentResolver.persistedUriPermissions.any {
+                it.uri == uri && it.isReadPermission && it.isWritePermission
+            }
+            val tree = DocumentFile.fromTreeUri(this, uri)
+            hasGrant && tree != null && tree.exists() && tree.canWrite()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun writeSafNoteFile(treeUriStr: String, fileName: String, content: String) {
+        val uri = Uri.parse(treeUriStr)
+        val tree = DocumentFile.fromTreeUri(this, uri)
+        if (tree == null || !tree.exists() || !tree.canWrite()) {
+            throw SecurityException("Sync folder access was revoked or folder is unavailable.")
+        }
+        val target = tree.findFile(fileName)
+            ?: tree.createFile("application/json", fileName)
+            ?: throw IllegalStateException("Could not create $fileName in sync folder.")
+        contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+            out.write(content.toByteArray(Charsets.UTF_8))
+            out.flush()
+        } ?: throw SecurityException("Unable to open output stream for $fileName.")
+    }
+
+    private fun deleteSafNoteFile(treeUriStr: String, fileName: String) {
+        val uri = Uri.parse(treeUriStr)
+        val tree = DocumentFile.fromTreeUri(this, uri)
+        if (tree == null || !tree.exists() || !tree.canWrite()) {
+            throw SecurityException("Sync folder access was revoked or folder is unavailable.")
+        }
+        tree.findFile(fileName)?.delete()
     }
 
     private fun getCurrentPackageInfo(): PackageInfo {

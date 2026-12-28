@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/branding/app_branding.dart';
 import '../../core/models/models.dart';
+import '../../core/services/saf_sync_service.dart';
 import '../../core/services/settings_service.dart';
 import '../../core/services/soft_keyboard_service.dart';
 import '../../core/services/stylus_platform_service.dart';
@@ -28,6 +29,7 @@ class SettingsView extends StatefulWidget {
     super.key,
     required this.settingsController,
     this.softKeyboardController,
+    this.safSyncController,
     required this.authController,
     required this.libraryController,
     required this.syncController,
@@ -38,6 +40,7 @@ class SettingsView extends StatefulWidget {
 
   final SettingsController settingsController;
   final SoftKeyboardController? softKeyboardController;
+  final SafSyncController? safSyncController;
   final AuthController authController;
   final LibraryController libraryController;
   final CloudSyncController syncController;
@@ -718,8 +721,10 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('S Pen Palm Rejection (Stylus-Only Drawing)'),
-                      subtitle: const Text('Ignore finger/palm touches on canvas while keeping pinch-zoom'),
+                      title: const Text('One-Finger Pan Only (S Pen Draws)'),
+                      subtitle: const Text(
+                        'ON: 1 finger pans the page and S Pen draws/erases. OFF: Both S Pen and 1 finger draw.',
+                      ),
                       value: s.palmRejectionStylusOnly,
                       onChanged: (v) => widget.settingsController
                           .update(s.copyWith(palmRejectionStylusOnly: v)),
@@ -820,7 +825,136 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             const SizedBox(height: 18),
 
-            // 4. CLOUD BACKUP & SYNC (GOOGLE DRIVE — LOCAL-FIRST)
+            // 4. SYNC FOLDER (ANDROID SAF — PERSISTENT FOLDER MIRROR)
+            if (widget.safSyncController != null) ...[
+              _sectionTitle('SYNC FOLDER (ANDROID SAF)'),
+              AnimatedBuilder(
+                animation: widget.safSyncController!,
+                builder: (context, _) {
+                  final saf = widget.safSyncController!;
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              child: Icon(
+                                saf.isConfigured
+                                    ? (saf.permissionRevoked
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.folder_special_outlined)
+                                    : Icons.folder_off_outlined,
+                              ),
+                            ),
+                            title: Text(
+                              saf.isConfigured
+                                  ? '${saf.folderName} (${saf.provider?.label ?? "Synced Folder"})'
+                                  : 'No Sync Folder Selected (Local Storage Only)',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              saf.isConfigured
+                                  ? (saf.permissionRevoked
+                                      ? 'Permission revoked — tap Re-pick Folder to restore automatic mirroring.'
+                                      : 'Notes mirror automatically on create, edit, and delete.\nURI: ${saf.folderUri}')
+                                  : 'Pick a local folder (e.g., Documents/NotesSync) and link it in FolderSync, Autosync, or Syncthing for automatic Google Drive / OneDrive sync.',
+                            ),
+                          ),
+                          if (saf.lastError != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              saf.lastError!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                key: const ValueKey('settings_pick_saf_folder_btn'),
+                                icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                                label: Text(
+                                  saf.permissionRevoked
+                                      ? 'Re-pick Folder'
+                                      : (saf.isConfigured
+                                          ? 'Change Sync Folder'
+                                          : 'Choose Sync Folder'),
+                                ),
+                                onPressed: saf.isBusy
+                                    ? null
+                                    : () async {
+                                        final grant = await saf.pickSyncFolder(
+                                          saf.provider ?? SyncFolderProvider.localSynced,
+                                        );
+                                        if (grant != null && context.mounted) {
+                                          final count = await saf.syncAllNotebooks(
+                                            widget.libraryController.db,
+                                            widget.libraryController.ownerUid,
+                                          );
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  'Connected "${grant.displayName}" and mirrored $count notebook(s).',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        }
+                                      },
+                              ),
+                              if (saf.isConfigured) ...[
+                                OutlinedButton.icon(
+                                  icon: const Icon(Icons.sync_rounded, size: 18),
+                                  label: const Text('Mirror All Notes Now'),
+                                  onPressed: saf.isBusy
+                                      ? null
+                                      : () async {
+                                          final count = await saf.syncAllNotebooks(
+                                            widget.libraryController.db,
+                                            widget.libraryController.ownerUid,
+                                          );
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  saf.permissionRevoked
+                                                      ? 'Folder permission revoked — please tap Re-pick Folder.'
+                                                      : 'Mirrored $count notebook(s) to ${saf.folderName}.',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        },
+                                ),
+                                TextButton.icon(
+                                  icon: const Icon(Icons.link_off_rounded, size: 18),
+                                  label: const Text('Disconnect'),
+                                  onPressed: saf.isBusy
+                                      ? null
+                                      : () => saf.disconnectFolder(),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 18),
+            ],
+
+            // 5. CLOUD BACKUP & SYNC (GOOGLE DRIVE — LOCAL-FIRST)
             _sectionTitle('CLOUD BACKUP & SYNC (GOOGLE DRIVE)'),
             Card(
               child: Padding(
