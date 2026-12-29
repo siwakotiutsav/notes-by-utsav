@@ -16,7 +16,7 @@ class UtsavBrand {
   static const String developerLine = 'by Utsav';
   static const String developerName = 'Utsav';
   static const String applicationId = 'com.utsav.notesbyutsav';
-  static const String appVersion = '2.4.0';
+  static const String appVersion = '3.0.0';
   static const String repositoryUrl = 'https://github.com/siwakotiutsav/notes-by-utsav';
 
   // Core signature palette shared across the "by Utsav" family

@@ -2,6 +2,22 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [3.0.0] - 2026-12-29
+
+### Added & Upgraded
+- **Pure White & Deep Charcoal Theme System (inspired by `siwakotiutsav.com.np`)**:
+  - Unified Material 3 **Light Mode** (`#FFFFFF` canvas, `#F8FAFC` slate surfaces, `#E2E8F0` borders, `#0F172A` primary text, `#1D4ED8`/`#2563EB` royal indigo accent) and **Dark Mode** (`#0B1120` deep charcoal background, `#111827` elevated surfaces, `#1E293B` borders, `#F8FAFC` text, `#60A5FA`/`#3B82F6` accessible blue accent).
+  - Added a one-tap **Light / Dark Theme Toggle** directly in the editor toolbar (persisted across restarts) alongside Settings.
+- **Zero-Download Bundled Offline Handwriting-to-Text**:
+  - Removed optional Digital Ink model download prompts and unused `google_mlkit_digital_ink_recognition` dependency; all handwriting-to-text now runs immediately out of the box via the **bundled** Android Latin ML Kit Text Recognizer (`com.google.mlkit:text-recognition:16.0.1`) over a clean 2x off-screen PNG (crisp black strokes on pure white background, zero template grid lines).
+  - Works across **Select-to-Text**, **Lasso**, and **Zoom Writing Window** (`Ink` vs. `Text` live progressive mode) with explicit SnackBar error feedback and atomic 1-tap **Undo**.
+- **Bundled Crisp Offline Fonts (`Inter`, `Patrick Hand`, `JetBrains Mono`)**:
+  - Bundled all 3 open-source `.ttf` fonts locally in `assets/fonts/` for guaranteed offline rendering.
+  - Added `TextBoxItem.fontFamily`, a **Default Converted Text Font** selector in **Settings**, and an inline **Font Switch** button on every selected `TextBoxItem` (plus keyboard editing, free dragging, Re-snap to Line, and Delete).
+- **Verified In-App Updater & Performance Polish**:
+  - Verified `SemanticVersion` parsing (`v`-prefix & `+build` stripping), public repo HTTP 403 rate-limit messaging, `REQUEST_INSTALL_PACKAGES`, and scoped `FileProvider` (`file_paths.xml`).
+  - Confirmed `RepaintBoundary` isolation for static paper backgrounds, committed strokes, and vector shapes, plus clean resource disposal.
+
 ## [2.4.0] - 2026-12-29
 
 ### Added & Fixed

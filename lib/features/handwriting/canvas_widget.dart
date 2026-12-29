@@ -353,6 +353,18 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     widget.onTextBoxesChanged?.call(_textBoxes);
   }
 
+  void _cycleTextBoxFont(TextBoxItem tb) {
+    final nextFont = BundledConversionFonts.nextFamily(tb.fontFamily);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
+    setState(() {
+      _textBoxes = _textBoxes
+          .map((item) =>
+              item.id == tb.id ? item.copyWith(fontFamily: nextFont) : item)
+          .toList();
+    });
+    widget.onTextBoxesChanged?.call(_textBoxes);
+  }
+
   void _deleteTextBox(String id) {
     _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
@@ -1395,6 +1407,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
             child: Text(
               tb.text,
               style: TextStyle(
+                fontFamily: tb.fontFamily,
                 fontSize: tb.fontSize,
                 height: 1.15,
                 color: tb.textColor,
@@ -1447,6 +1460,23 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                 ),
                 const SizedBox(width: 4),
               ],
+              TextButton(
+                key: const ValueKey('textbox_font_btn'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: () => _cycleTextBoxFont(tb),
+                child: Text(
+                  BundledConversionFonts.shortLabel(tb.fontFamily),
+                  style: TextStyle(
+                    fontFamily: tb.fontFamily,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
               IconButton(
                 key: const ValueKey('textbox_edit_btn'),
                 tooltip: 'Edit text',

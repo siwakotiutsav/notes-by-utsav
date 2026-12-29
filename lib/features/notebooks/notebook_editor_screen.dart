@@ -993,82 +993,6 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     }
   }
 
-  Future<bool> _ensureDigitalInkModelDialog() async {
-    final downloaded =
-        await HandwritingRecognitionService.isLanguageModelDownloaded();
-    if (downloaded) return true;
-    if (!mounted) return false;
-    bool downloading = false;
-    bool ok = false;
-    String? errorMsg;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('Download Offline Handwriting Model'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'On-device handwriting-to-text requires a one-time download of the '
-                'English ML Kit Digital Ink model (~20 MB). After downloading, '
-                'recognition works 100% offline.',
-              ),
-              if (downloading) ...[
-                const SizedBox(height: 16),
-                const LinearProgressIndicator(),
-                const SizedBox(height: 8),
-                const Text('Downloading English model…'),
-              ],
-              if (errorMsg != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  errorMsg!,
-                  style: TextStyle(
-                    color: Theme.of(ctx).colorScheme.error,
-                    fontSize: 12.5,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: downloading ? null : () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: downloading
-                  ? null
-                  : () async {
-                      setLocal(() {
-                        downloading = true;
-                        errorMsg = null;
-                      });
-                      final result = await HandwritingRecognitionService
-                          .downloadLanguageModel();
-                      ok = result.success;
-                      if (ok && ctx.mounted) {
-                        Navigator.pop(ctx);
-                      } else if (ctx.mounted) {
-                        setLocal(() {
-                          downloading = false;
-                          errorMsg = result.errorMessage ??
-                              'Download failed. Ensure Wi-Fi/internet is connected and retry.';
-                        });
-                      }
-                    },
-              child: Text(errorMsg != null ? 'Retry Download' : 'Download Now'),
-            ),
-          ],
-        ),
-      ),
-    );
-    return ok;
-  }
-
   Future<void> _handleHandwritingToText(List<StrokeModel> strokes) async {
     final page = _currentPage;
     if (page == null) return;
@@ -1079,26 +1003,18 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       return;
     }
 
-    var res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+    final res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
       strokes: strokes,
       paperType: page.paperType,
       pageWidth: page.width,
       pageHeight: page.height,
     );
 
-    if (res.modelDownloadRequired && mounted) {
-      final downloaded = await _ensureDigitalInkModelDialog();
-      if (!downloaded || !mounted) return;
-      res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
-        strokes: strokes,
-        paperType: page.paperType,
-        pageWidth: page.width,
-        pageHeight: page.height,
-      );
-    }
-
     if (!mounted) return;
     if (res.success && res.lines.isNotEmpty) {
+      final defaultFont =
+          (widget.settingsController?.settings ?? widget.settings)
+              .defaultConversionFont;
       final newTextBoxes = <TextBoxItem>[];
       final recognizedBuffers = <String>[];
       final convertedStrokeIds = strokes.map((s) => s.id).toSet();
@@ -1115,6 +1031,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               .clamp(4.0, math.max(4.0, page.height - 32.0))
               .toDouble(),
           fontSize: line.placement.fontSize,
+          fontFamily: defaultFont,
           color: _penColor.toARGB32(),
           alternates: line.candidates,
           isLineAligned: line.placement.isSnappedToLine,
@@ -1159,25 +1076,17 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     final page = _currentPage;
     if (page == null || batch.isEmpty) return;
 
-    var res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+    final res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
       strokes: batch,
       paperType: page.paperType,
       pageWidth: page.width,
       pageHeight: page.height,
     );
-    if (res.modelDownloadRequired && mounted) {
-      final downloaded = await _ensureDigitalInkModelDialog();
-      if (!downloaded || !mounted) return;
-      res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
-        strokes: batch,
-        paperType: page.paperType,
-        pageWidth: page.width,
-        pageHeight: page.height,
-      );
-    }
     if (!mounted) return;
     if (!res.success || res.lines.isEmpty) {
-      _showBriefBanner(res.statusMessage);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${res.engineName}: ${res.statusMessage}')),
+      );
       return;
     }
 
@@ -1193,6 +1102,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     if (phrase.isEmpty) return;
     final candidates = res.lines.first.candidates;
     final placed = cursor.placeWord(phrase);
+    final defaultFont =
+        (widget.settingsController?.settings ?? widget.settings)
+            .defaultConversionFont;
 
     final tbId = _uuid.v4();
     final tb = TextBoxItem(
@@ -1201,6 +1113,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       x: placed.origin.dx,
       y: placed.origin.dy,
       fontSize: placed.fontSize,
+      fontFamily: defaultFont,
       color: _penColor.toARGB32(),
       alternates: candidates,
       isLineAligned: cursor.isLined,
@@ -1253,6 +1166,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     if (page == null) return;
     final textCtrl = TextEditingController(text: tb.text);
     double fontSize = tb.fontSize;
+    String fontFamily = tb.fontFamily;
 
     final action = await showDialog<String>(
       context: context,
@@ -1267,7 +1181,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               children: [
                 if (tb.alternates.length > 1) ...[
                   const Text(
-                    'ML Kit Alternatives (tap to swap)',
+                    'Alternatives (tap to swap)',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
@@ -1285,13 +1199,33 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                   ),
                   const SizedBox(height: 10),
                 ],
+                DropdownButtonFormField<String>(
+                  value: BundledConversionFonts.all
+                          .any((f) => f.family == fontFamily)
+                      ? fontFamily
+                      : BundledConversionFonts.inter,
+                  decoration: const InputDecoration(labelText: 'Font'),
+                  items: BundledConversionFonts.all
+                      .map((f) => DropdownMenuItem(
+                            value: f.family,
+                            child: Text(
+                              f.label,
+                              style: TextStyle(fontFamily: f.family),
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => fontFamily = v);
+                  },
+                ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     Text('Font size: ${fontSize.round()}pt'),
                     Expanded(
                       child: Slider(
-                        value: fontSize.clamp(11.0, 36.0).toDouble(),
-                        min: 11,
+                        value: fontSize.clamp(12.0, 36.0).toDouble(),
+                        min: 12,
                         max: 36,
                         onChanged: (v) => setLocal(() => fontSize = v),
                       ),
@@ -1301,6 +1235,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 TextField(
                   controller: textCtrl,
                   maxLines: 3,
+                  style: TextStyle(fontFamily: fontFamily),
                   autofocus: !_softKeyboardSuppressed,
                   keyboardType: _softKeyboardSuppressed
                       ? TextInputType.none
@@ -1351,7 +1286,11 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       final updated = page.copyWith(
         textBoxes: page.textBoxes
             .map((t) => t.id == tb.id
-                ? t.copyWith(text: textCtrl.text.trim(), fontSize: fontSize)
+                ? t.copyWith(
+                    text: textCtrl.text.trim(),
+                    fontSize: fontSize,
+                    fontFamily: fontFamily,
+                  )
                 : t)
             .toList(),
       );
@@ -2417,6 +2356,27 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               selected: false,
               onTap: () => _handlePenEraserShortcut(fromHardwareButton: false),
             ),
+            // Quick Light / Dark Theme Toggle (persisted across restarts)
+            if (widget.settingsController != null)
+              IconButton(
+                key: const ValueKey('editor_theme_toggle_btn'),
+                tooltip: Theme.of(context).brightness == Brightness.dark
+                    ? 'Switch to Pure White Light Mode'
+                    : 'Switch to Deep Charcoal Dark Mode',
+                icon: Icon(
+                  Theme.of(context).brightness == Brightness.dark
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                  size: 20,
+                ),
+                onPressed: () {
+                  final sc = widget.settingsController!;
+                  final isDark = Theme.of(context).brightness == Brightness.dark;
+                  sc.update(sc.settings.copyWith(
+                    themeMode: isDark ? ThemeMode.light : ThemeMode.dark,
+                  ));
+                },
+              ),
             // One-Tap One-Finger Toggle: "Pan Only" (S Pen draws) vs. "Allow Drawing"
             Tooltip(
               message: _stylusOnly

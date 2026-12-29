@@ -1,7 +1,7 @@
 name: notes_by_utsav
 description: Notes by Utsav — Premium Android tablet handwritten note-taking application with S Pen optimization, PDF annotation, 40+ templates, planners, infinite whiteboard, and local-first cloud synchronization.
 publish_to: 'none'
-version: 2.4.0+12
+version: 3.0.0+13
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -46,8 +46,7 @@ dependencies:
   permission_handler: ^11.3.1
   local_auth: ^2.3.0
 
-  # On-device handwriting & image text recognition (Android ML Kit)
-  google_mlkit_digital_ink_recognition: ^0.13.0
+  # Bundled zero-download on-device text recognition (Android ML Kit Latin)
   google_mlkit_text_recognition: ^0.14.0
 
 dev_dependencies:
@@ -59,3 +58,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+    - family: PatrickHand
+      fonts:
+        - asset: assets/fonts/PatrickHand-Regular.ttf
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

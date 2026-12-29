@@ -210,13 +210,22 @@ class GitHubUpdateService {
           .get(uri, headers: headers)
           .timeout(const Duration(seconds: 12));
 
-      if (response.statusCode == 404 || response.statusCode == 401 || response.statusCode == 403) {
+      if (response.statusCode == 403) {
+        return UpdateCheckResult(
+          currentVersion: current,
+          hasUpdate: false,
+          statusMessage:
+              'GitHub API rate limit reached (HTTP 403). Please try again shortly or open GitHub Releases.',
+        );
+      }
+
+      if (response.statusCode == 404 || response.statusCode == 401) {
         return UpdateCheckResult(
           currentVersion: current,
           hasUpdate: false,
           requiresPrivateToken: token.isEmpty,
           statusMessage: token.isEmpty
-              ? 'This repository is private. Add a read-only GitHub token in Settings → App Updates for automatic checks, or open GitHub Releases in your browser.'
+              ? 'No published GitHub Release was found yet, or the repository is private.'
               : 'GitHub returned HTTP ${response.statusCode}. Verify your read-only token has Contents: Read access.',
         );
       }

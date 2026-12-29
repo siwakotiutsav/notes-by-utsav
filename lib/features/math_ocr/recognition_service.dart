@@ -2,10 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/material.dart' show Colors;
-import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart'
-    as ml_ink;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart'
     as ml_text;
 import '../../core/models/models.dart';
@@ -312,7 +309,7 @@ class HandwritingLineLayoutEngine {
       );
     }
 
-    final fontSize = (lineHeight * 0.65).clamp(11.0, 28.0).toDouble();
+    final fontSize = (lineHeight * 0.65).clamp(12.0, 36.0).toDouble();
     // Snap centerY to the nearest ruled line:
     // firstLineY + ((centerY - firstLineY) / lineHeight).round() * lineHeight
     final centerY = strokeBounds.center.dy;
@@ -332,95 +329,10 @@ class HandwritingLineLayoutEngine {
   }
 }
 
-/// On-device Handwriting-to-Text, Image-OCR, and Equation-to-LaTeX recognition.
-///
-/// Uses Google ML Kit Digital Ink Recognition & Text Recognition on Android.
-/// Reports honest status when models are not downloaded or running on desktop/CI;
-/// never fabricates fake recognition results.
+/// Zero-Download Bundled On-Device Handwriting-to-Text, Image-OCR, and
+/// Equation-to-LaTeX recognition (Android ML Kit Latin Text Recognition).
 class HandwritingRecognitionService {
   HandwritingRecognitionService._();
-
-  static const String defaultLanguageCode = 'en';
-
-  static Future<bool> isLanguageModelDownloaded({
-    String languageCode = defaultLanguageCode,
-  }) async {
-    if (!Platform.isAndroid) return false;
-    try {
-      final manager = ml_ink.DigitalInkRecognizerModelManager();
-      return await manager.isModelDownloaded(languageCode);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<({bool success, String? errorMessage})> downloadLanguageModel({
-    String languageCode = defaultLanguageCode,
-  }) async {
-    if (!Platform.isAndroid) {
-      return (
-        success: false,
-        errorMessage: 'On-device Digital Ink model download is only available on Android.',
-      );
-    }
-    try {
-      final manager = ml_ink.DigitalInkRecognizerModelManager();
-      if (kDebugMode) {
-        debugPrint('[MLKit/DigitalInk] Downloading model "$languageCode" (isWifiRequired: false)...');
-      }
-      final ok = await manager.downloadModel(
-        languageCode,
-        isWifiRequired: false,
-      );
-      if (kDebugMode) {
-        debugPrint('[MLKit/DigitalInk] Download "$languageCode" result=$ok');
-      }
-      if (!ok) {
-        return (
-          success: false,
-          errorMessage:
-              'Model download did not complete. Check your internet connection and try again.',
-        );
-      }
-      return (success: true, errorMessage: null);
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[MLKit/DigitalInk] Download "$languageCode" error: $e');
-      }
-      return (
-        success: false,
-        errorMessage:
-            'Could not download offline handwriting model (device may be offline): $e',
-      );
-    }
-  }
-
-  static Future<({bool success, String? errorMessage})> deleteLanguageModel({
-    String languageCode = defaultLanguageCode,
-  }) async {
-    if (!Platform.isAndroid) {
-      return (
-        success: false,
-        errorMessage: 'On-device Digital Ink model management is only available on Android.',
-      );
-    }
-    try {
-      final manager = ml_ink.DigitalInkRecognizerModelManager();
-      final ok = await manager.deleteModel(languageCode);
-      if (!ok) {
-        return (
-          success: false,
-          errorMessage: 'Could not delete the offline handwriting model.',
-        );
-      }
-      return (success: true, errorMessage: null);
-    } catch (e) {
-      return (
-        success: false,
-        errorMessage: 'Failed to delete offline handwriting model: $e',
-      );
-    }
-  }
 
   /// Renders ONLY the selected strokes onto a crisp off-screen high-resolution
   /// PNG (pure white background, uniform padding, 2x scale, bold black ink,
@@ -518,19 +430,16 @@ class HandwritingRecognitionService {
     }
   }
 
-  /// Hybrid Zero-Download Recognition Engine (v2.4.0):
-  /// 1. If the optional ML Kit Digital Ink (`en`) model is already downloaded,
-  ///    prefer stroke-based Digital Ink recognition first.
-  /// 2. Otherwise (or as instant fallback), render ONLY the selected strokes
-  ///    to a clean 2x off-screen PNG and run the **bundled** Android Latin ML
-  ///    Kit Text Recognizer (`com.google.mlkit:text-recognition:16.0.1`) with
-  ///    zero extra downloads required!
+  /// Zero-Download Bundled Offline Recognition Engine (v3.0.0):
+  /// Renders ONLY the selected raw ink strokes to a clean 2x off-screen PNG
+  /// (pure white background, solid black ink, zero template grid lines) and
+  /// runs the bundled Android Latin ML Kit Text Recognizer
+  /// (`com.google.mlkit:text-recognition:16.0.1`) with zero downloads required.
   static Future<PageHandwritingConversionResult> recognizeLinesWithAlignment({
     required List<StrokeModel> strokes,
     required PaperType paperType,
     required double pageWidth,
     required double pageHeight,
-    String languageCode = defaultLanguageCode,
   }) async {
     if (strokes.isEmpty) {
       return const PageHandwritingConversionResult(
@@ -557,74 +466,8 @@ class HandwritingRecognitionService {
       pageHeight: pageHeight,
     );
 
-    // 1. Optional Pro Engine: If the Digital Ink model is already downloaded,
-    //    try stroke-based recognition first.
-    try {
-      final inkModelReady = await isLanguageModelDownloaded(
-        languageCode: languageCode,
-      );
-      if (kDebugMode) {
-        debugPrint(
-          '[MLKit/Hybrid] digitalInkReady=$inkModelReady, '
-          'strokes=${strokes.length}, paperType=${paperType.name}',
-        );
-      }
-      if (inkModelReady) {
-        final clusters = HandwritingLineLayoutEngine.clusterStrokesIntoLines(
-          strokes,
-          templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
-        );
-        final recognizer =
-            ml_ink.DigitalInkRecognizer(languageCode: languageCode);
-        final recognizedLines = <LineRecognitionResult>[];
-        try {
-          for (int i = 0; i < clusters.length; i++) {
-            final cluster = clusters[i];
-            final ink = _buildMlKitInk(cluster.strokes);
-            if (ink.strokes.isEmpty) continue;
-            final rawCandidates = await recognizer.recognize(ink);
-            final cleaned = rawCandidates
-                .map((c) => c.text.trim())
-                .where((t) => t.isNotEmpty)
-                .toSet()
-                .take(3)
-                .toList();
-            if (cleaned.isEmpty) continue;
-            final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
-              strokeBounds: cluster.bounds,
-              paperType: paperType,
-              pageWidth: pageWidth,
-              pageHeight: pageHeight,
-            );
-            recognizedLines.add(LineRecognitionResult(
-              lineIndex: i,
-              strokes: cluster.strokes,
-              bounds: cluster.bounds,
-              candidates: cleaned,
-              placement: placement,
-            ));
-          }
-        } finally {
-          await recognizer.close();
-        }
-        if (recognizedLines.isNotEmpty) {
-          return PageHandwritingConversionResult(
-            success: true,
-            lines: recognizedLines,
-            engineName: 'ML Kit Digital Ink (Pro Offline)',
-            statusMessage:
-                'Converted ${recognizedLines.length} line(s) offline${metrics.isLined ? " and aligned to notebook lines" : ""}.',
-          );
-        }
-      }
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('[MLKit/Hybrid] Digital Ink fallback to bundled OCR: $e');
-      }
-    }
-
-    // 2. Bundled Zero-Download Engine: Off-screen 2x clean PNG -> Latin ML Kit
-    //    TextRecognizer (extracts TextBlock/TextLine words, zero downloads!).
+    // Bundled Zero-Download Engine: Off-screen 2x clean PNG -> Latin ML Kit
+    // TextRecognizer (extracts TextBlock/TextLine words, zero downloads!).
     File? tempPng;
     final textRecognizer =
         ml_text.TextRecognizer(script: ml_text.TextRecognitionScript.latin);
@@ -750,26 +593,6 @@ class HandwritingRecognitionService {
         } catch (_) {}
       }
     }
-  }
-
-  static ml_ink.Ink _buildMlKitInk(List<StrokeModel> strokes) {
-    final ink = ml_ink.Ink();
-    final normalized =
-        HandwritingLineLayoutEngine.normalizeMonotonicTimestamps(strokes);
-    for (final pts in normalized) {
-      final mlStroke = ml_ink.Stroke();
-      for (final pt in pts) {
-        mlStroke.points.add(ml_ink.StrokePoint(
-          x: pt.x,
-          y: pt.y,
-          t: pt.timestampMs,
-        ));
-      }
-      if (mlStroke.points.isNotEmpty) {
-        ink.strokes.add(mlStroke);
-      }
-    }
-    return ink;
   }
 
   /// Recognizes handwritten strokes into editable text without erasing the

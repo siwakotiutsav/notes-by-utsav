@@ -330,6 +330,7 @@ class AppSettings {
     this.syncFolderName = '',
     this.syncFolderProvider = '',
     this.wifiAutoSyncEnabled = true,
+    this.defaultConversionFont = 'Inter',
     this.settingsSchemaVersion = 2,
   });
 
@@ -370,6 +371,7 @@ class AppSettings {
   final String syncFolderName;
   final String syncFolderProvider;
   final bool wifiAutoSyncEnabled;
+  final String defaultConversionFont;
   final int settingsSchemaVersion;
 
   List<PenPreset> get effectiveFavoritePens {
@@ -421,6 +423,7 @@ class AppSettings {
     String? syncFolderName,
     String? syncFolderProvider,
     bool? wifiAutoSyncEnabled,
+    String? defaultConversionFont,
     int? settingsSchemaVersion,
   }) {
     return AppSettings(
@@ -468,6 +471,8 @@ class AppSettings {
       syncFolderName: syncFolderName ?? this.syncFolderName,
       syncFolderProvider: syncFolderProvider ?? this.syncFolderProvider,
       wifiAutoSyncEnabled: wifiAutoSyncEnabled ?? this.wifiAutoSyncEnabled,
+      defaultConversionFont:
+          defaultConversionFont ?? this.defaultConversionFont,
       settingsSchemaVersion:
           settingsSchemaVersion ?? this.settingsSchemaVersion,
     );
@@ -511,6 +516,7 @@ class AppSettings {
         'syncFolderName': syncFolderName,
         'syncFolderProvider': syncFolderProvider,
         'wifiAutoSyncEnabled': wifiAutoSyncEnabled,
+        'defaultConversionFont': defaultConversionFont,
         'settingsSchemaVersion': settingsSchemaVersion,
       };
 
@@ -577,6 +583,8 @@ class AppSettings {
       syncFolderName: json['syncFolderName'] as String? ?? '',
       syncFolderProvider: json['syncFolderProvider'] as String? ?? '',
       wifiAutoSyncEnabled: json['wifiAutoSyncEnabled'] as bool? ?? true,
+      defaultConversionFont:
+          json['defaultConversionFont'] as String? ?? 'Inter',
       settingsSchemaVersion: 2,
     );
   }
@@ -1325,6 +1333,37 @@ class VectorShapeModel {
   }
 }
 
+/// Supported bundled offline font families for converted text.
+class BundledConversionFonts {
+  BundledConversionFonts._();
+
+  static const String inter = 'Inter';
+  static const String patrickHand = 'PatrickHand';
+  static const String jetBrainsMono = 'JetBrainsMono';
+
+  static const List<({String family, String label})> all = [
+    (family: inter, label: 'Inter (Clean Sans)'),
+    (family: patrickHand, label: 'Patrick Hand (Print)'),
+    (family: jetBrainsMono, label: 'JetBrains Mono (Code/Math)'),
+  ];
+
+  static String nextFamily(String current) {
+    final idx = all.indexWhere((f) => f.family == current);
+    return all[(idx + 1) % all.length].family;
+  }
+
+  static String shortLabel(String family) {
+    switch (family) {
+      case patrickHand:
+        return 'Patrick';
+      case jetBrainsMono:
+        return 'Mono';
+      default:
+        return 'Inter';
+    }
+  }
+}
+
 /// First-class, persistent, font-rendered editable text block created by
 /// offline handwriting-to-text (Zoom Writing Window or Select-to-Text)
 /// or manual typing. Stored in `PageModel.textBoxes` (never flattened as ink).
@@ -1335,6 +1374,7 @@ class TextBoxItem {
     required this.x,
     required this.y,
     this.fontSize = 18.0,
+    this.fontFamily = BundledConversionFonts.inter,
     this.color = 0xFF141721,
     this.alternates = const [],
     this.isLineAligned = true,
@@ -1346,6 +1386,7 @@ class TextBoxItem {
   final double x;
   final double y;
   final double fontSize;
+  final String fontFamily;
   final int color;
   final List<String> alternates;
   final bool isLineAligned;
@@ -1359,6 +1400,7 @@ class TextBoxItem {
     double? x,
     double? y,
     double? fontSize,
+    String? fontFamily,
     int? color,
     List<String>? alternates,
     bool? isLineAligned,
@@ -1371,6 +1413,7 @@ class TextBoxItem {
       x: x ?? this.x,
       y: y ?? this.y,
       fontSize: fontSize ?? this.fontSize,
+      fontFamily: fontFamily ?? this.fontFamily,
       color: color ?? this.color,
       alternates: alternates ?? this.alternates,
       isLineAligned: isLineAligned ?? this.isLineAligned,
@@ -1384,6 +1427,7 @@ class TextBoxItem {
         'x': x,
         'y': y,
         'fontSize': fontSize,
+        'fontFamily': fontFamily,
         'color': color,
         'alternates': alternates,
         'isLineAligned': isLineAligned,
@@ -1396,6 +1440,8 @@ class TextBoxItem {
         x: (json['x'] as num?)?.toDouble() ?? 0.0,
         y: (json['y'] as num?)?.toDouble() ?? 0.0,
         fontSize: (json['fontSize'] as num?)?.toDouble() ?? 18.0,
+        fontFamily:
+            json['fontFamily'] as String? ?? BundledConversionFonts.inter,
         color: json['color'] as int? ?? 0xFF141721,
         alternates: (json['alternates'] as List<dynamic>? ?? const [])
             .map((e) => e.toString())

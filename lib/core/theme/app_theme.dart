@@ -19,31 +19,69 @@ enum UiDensity {
 class AppTheme {
   AppTheme._();
 
+  // Palette inspired by siwakotiutsav.com.np
+  static const Color lightBackground = Color(0xFFFFFFFF);
+  static const Color lightSurface = Color(0xFFF8FAFC);
+  static const Color lightSurfaceAlt = Color(0xFFF1F5F9);
+  static const Color lightBorder = Color(0xFFE2E8F0);
+  static const Color lightTextPrimary = Color(0xFF0F172A);
+  static const Color lightTextSecondary = Color(0xFF475569);
+  static const Color lightAccentDefault = Color(0xFF1D4ED8);
+
+  static const Color darkBackground = Color(0xFF0B1120);
+  static const Color darkSurface = Color(0xFF111827);
+  static const Color darkSurfaceAlt = Color(0xFF1E293B);
+  static const Color darkBorder = Color(0xFF1E293B);
+  static const Color darkTextPrimary = Color(0xFFF8FAFC);
+  static const Color darkTextSecondary = Color(0xFF94A3B8);
+  static const Color darkAccentDefault = Color(0xFF60A5FA);
+
   static ThemeData light(BrandAccent accent, UiDensity density) {
+    final primary = accent == BrandAccent.indigoSlate
+        ? lightAccentDefault
+        : accent.color;
     final scheme = ColorScheme.fromSeed(
-      seedColor: accent.color,
+      seedColor: primary,
       brightness: Brightness.light,
-      surface: const Color(0xFFF6F6F9),
+      surface: lightBackground,
     ).copyWith(
-      primary: accent.color,
-      surfaceContainerLowest: Colors.white,
-      surfaceContainerLow: const Color(0xFFFBFBFE),
-      surfaceContainer: const Color(0xFFF1F2F7),
-      surfaceContainerHigh: const Color(0xFFE9EBF2),
+      primary: primary,
+      secondary: const Color(0xFF2563EB),
+      surface: lightBackground,
+      onSurface: lightTextPrimary,
+      onSurfaceVariant: lightTextSecondary,
+      outline: lightBorder,
+      outlineVariant: lightBorder,
+      surfaceContainerLowest: lightBackground,
+      surfaceContainerLow: lightSurface,
+      surfaceContainer: lightSurface,
+      surfaceContainerHigh: lightSurfaceAlt,
+      surfaceContainerHighest: lightBorder,
     );
     return _baseTheme(scheme, density, Brightness.light);
   }
 
   static ThemeData dark(BrandAccent accent, UiDensity density) {
+    final primary = accent == BrandAccent.indigoSlate
+        ? darkAccentDefault
+        : accent.color;
     final scheme = ColorScheme.fromSeed(
-      seedColor: accent.color,
+      seedColor: primary,
       brightness: Brightness.dark,
-      surface: const Color(0xFF10131F),
+      surface: darkBackground,
     ).copyWith(
-      surfaceContainerLowest: const Color(0xFF0C0F1A),
-      surfaceContainerLow: const Color(0xFF151929),
-      surfaceContainer: const Color(0xFF1B2033),
-      surfaceContainerHigh: const Color(0xFF232940),
+      primary: primary,
+      secondary: const Color(0xFF3B82F6),
+      surface: darkBackground,
+      onSurface: darkTextPrimary,
+      onSurfaceVariant: darkTextSecondary,
+      outline: darkBorder,
+      outlineVariant: darkBorder,
+      surfaceContainerLowest: darkSurface,
+      surfaceContainerLow: darkSurface,
+      surfaceContainer: darkSurfaceAlt,
+      surfaceContainerHigh: darkSurfaceAlt,
+      surfaceContainerHighest: const Color(0xFF334155),
     );
     return _baseTheme(scheme, density, Brightness.dark);
   }
@@ -54,82 +92,115 @@ class AppTheme {
     Brightness brightness,
   ) {
     final isDark = brightness == Brightness.dark;
+    final borderColor = isDark ? darkBorder : lightBorder;
     return ThemeData(
       useMaterial3: true,
+      fontFamily: 'Inter',
       colorScheme: scheme,
       visualDensity: density.visualDensity,
       scaffoldBackgroundColor: scheme.surface,
       cardTheme: CardThemeData(
         elevation: 0,
-        color: scheme.surfaceContainerLowest,
+        color: isDark ? darkSurface : lightSurface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.black.withValues(alpha: 0.06),
-          ),
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: borderColor, width: 1),
         ),
       ),
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0.5,
         backgroundColor: scheme.surface,
+        foregroundColor: scheme.onSurface,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
         titleTextStyle: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 20,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
           color: scheme.onSurface,
         ),
       ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: isDark ? darkSurface : lightBackground,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: borderColor, width: 1),
+        ),
+        textStyle: TextStyle(
+          fontFamily: 'Inter',
+          color: scheme.onSurface,
+          fontSize: 14,
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: scheme.surfaceContainer,
+        fillColor: isDark ? darkSurfaceAlt : lightSurface,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: borderColor),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: scheme.primary, width: 1.5),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: scheme.primary, width: 1.6),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          textStyle: const TextStyle(
+            fontFamily: 'Inter',
+            fontWeight: FontWeight.w600,
+            fontSize: 14.5,
+          ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+          side: BorderSide(color: borderColor),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          textStyle: const TextStyle(
+            fontFamily: 'Inter',
+            fontWeight: FontWeight.w600,
+            fontSize: 14.5,
+          ),
         ),
       ),
       chipTheme: ChipThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        side: BorderSide.none,
+        backgroundColor: isDark ? darkSurfaceAlt : lightSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: borderColor),
+        ),
       ),
       dialogTheme: DialogThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        backgroundColor: scheme.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: borderColor),
+        ),
+        backgroundColor: isDark ? darkSurface : lightBackground,
+        surfaceTintColor: Colors.transparent,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+          side: BorderSide(color: borderColor),
         ),
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: isDark ? darkSurface : lightBackground,
+        surfaceTintColor: Colors.transparent,
       ),
       dividerTheme: DividerThemeData(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.08)
-            : Colors.black.withValues(alpha: 0.07),
+        color: borderColor,
         thickness: 1,
       ),
     );
