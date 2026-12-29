@@ -173,16 +173,8 @@ class StrokeLayerPainter extends CustomPainter {
         }
       }
     }
-
-    if (isSelected) {
-      canvas.drawRect(
-        stroke.bounds,
-        Paint()
-          ..color = const Color(0xFF4E68F5).withValues(alpha: 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.1,
-      );
-    }
+    // Unified selectionBounds box is painted once around the full selection above
+    // (avoiding per-stroke/per-character boxes).
   }
 
   void _drawStyledPolyline(Canvas canvas, StrokeModel stroke, Paint paint) {

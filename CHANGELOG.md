@@ -2,6 +2,21 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [2.4.0] - 2026-12-29
+
+### Added & Fixed
+- **Zero-Download Bundled Offline Text Recognition (Hybrid Engine)**:
+  - Bundled Android Latin ML Kit Text Recognition (`com.google.mlkit:text-recognition:16.0.1`) directly inside the APK so **"Convert to Text"** works immediately on first launch with **zero extra downloads**.
+  - Renders only the selected strokes onto a clean 2x off-screen PNG (crisp black strokes, uniform padding, pure white background, no template lines behind the ink) and extracts full `TextBlock` / `TextLine` words.
+  - Automatically prefers the optional stroke-based ML Kit Digital Ink (`en`) Pro engine when downloaded in Settings, falling back seamlessly to the bundled zero-download engine with zero errors.
+- **Removed Individual Character Selection Boxes**:
+  - Selecting handwriting now renders a single clean unified selection region instead of drawing small boxes around every individual stroke/character.
+- **Backward-Compatible Page Coordinate Model (SQLite Schema v5)**:
+  - Added `lineIndex` to `TextBoxItem` and template-derived `lineHeight` & `firstLineY` to `PageModel`.
+  - Older saved notes lacking `textBoxes`, `lineHeight`, or `firstLineY` migrate automatically on load (`textBoxes: []`, inferred `lineHeight` / `firstLineY` from the page template).
+- **Atomic Erase Handwriting + Insert Aligned Font Text**:
+  - Snaps each converted line's baseline to the nearest ruled line (`firstLineY + ((centerY - firstLineY) / lineHeight).round() * lineHeight`, `fontSize = lineHeight * 0.65`), erases the selected ink strokes, renders crisp font `TextBoxItem`s above the page background, and supports free drag, double-tap edit, and 1-tap **Undo** restoration.
+
 ## [2.3.0] - 2026-12-29
 
 ### Added

@@ -1326,7 +1326,7 @@ class VectorShapeModel {
 }
 
 /// First-class, persistent, font-rendered editable text block created by
-/// offline ML Kit handwriting-to-text (Zoom Writing Window or Select-to-Text)
+/// offline handwriting-to-text (Zoom Writing Window or Select-to-Text)
 /// or manual typing. Stored in `PageModel.textBoxes` (never flattened as ink).
 class TextBoxItem {
   const TextBoxItem({
@@ -1338,6 +1338,7 @@ class TextBoxItem {
     this.color = 0xFF141721,
     this.alternates = const [],
     this.isLineAligned = true,
+    this.lineIndex,
   });
 
   final String id;
@@ -1348,6 +1349,7 @@ class TextBoxItem {
   final int color;
   final List<String> alternates;
   final bool isLineAligned;
+  final int? lineIndex;
 
   Color get textColor => Color(color);
 
@@ -1360,6 +1362,8 @@ class TextBoxItem {
     int? color,
     List<String>? alternates,
     bool? isLineAligned,
+    int? lineIndex,
+    bool clearLineIndex = false,
   }) {
     return TextBoxItem(
       id: id ?? this.id,
@@ -1370,6 +1374,7 @@ class TextBoxItem {
       color: color ?? this.color,
       alternates: alternates ?? this.alternates,
       isLineAligned: isLineAligned ?? this.isLineAligned,
+      lineIndex: clearLineIndex ? null : (lineIndex ?? this.lineIndex),
     );
   }
 
@@ -1382,6 +1387,7 @@ class TextBoxItem {
         'color': color,
         'alternates': alternates,
         'isLineAligned': isLineAligned,
+        if (lineIndex != null) 'lineIndex': lineIndex,
       };
 
   factory TextBoxItem.fromJson(Map<String, dynamic> json) => TextBoxItem(
@@ -1395,11 +1401,50 @@ class TextBoxItem {
             .map((e) => e.toString())
             .toList(),
         isLineAligned: json['isLineAligned'] as bool? ?? true,
+        lineIndex: (json['lineIndex'] as num?)?.toInt(),
       );
 }
 
 class PageModel {
-  const PageModel({
+  /// Computes template-derived `(lineHeight, firstLineY)` for automatic
+  /// backward-compatible migration of older saved notes.
+  static ({double lineHeight, double firstLineY}) inferLineMetrics(
+    PaperType paperType, {
+    double pageWidth = 794,
+    double pageHeight = 1123,
+  }) {
+    final minDim = pageWidth < pageHeight ? pageWidth : pageHeight;
+    final u = (minDim / 794.0).clamp(0.18, 1.45).toDouble();
+    final mt = pageHeight * 0.028;
+    switch (paperType) {
+      case PaperType.ruled:
+        final step = (32.0 * u).clamp(8.0, 42.0).toDouble();
+        return (lineHeight: step, firstLineY: mt + step * 0.5);
+      case PaperType.wideRuled:
+        final step = (40.0 * u).clamp(10.0, 52.0).toDouble();
+        return (lineHeight: step, firstLineY: mt + step * 0.5);
+      case PaperType.collegeRuled:
+        final step = (26.0 * u).clamp(7.0, 34.0).toDouble();
+        return (lineHeight: step, firstLineY: mt + step * 0.5);
+      case PaperType.graph:
+        final step = (24.0 * u).clamp(6.0, 34.0).toDouble();
+        return (lineHeight: step, firstLineY: step);
+      case PaperType.cornell:
+        final step = (28.0 * u).clamp(8.0, 36.0).toDouble();
+        final headerH = (pageHeight * 0.046).clamp(14.0, 56.0).toDouble();
+        final gap = (pageHeight * 0.014).clamp(4.0, 18.0).toDouble();
+        final contentTop = mt + headerH + gap;
+        final contentH = pageHeight - contentTop - pageHeight * 0.032;
+        final headerLineY = contentTop + contentH * 0.06;
+        final labelSize = (10.5 * u).clamp(4.5, 13.0).toDouble();
+        return (lineHeight: step, firstLineY: headerLineY + labelSize * 2.6);
+      default:
+        // Sensible default for blank/dotGrid/custom pages.
+        return const (lineHeight: 32.0, firstLineY: 64.0);
+    }
+  }
+
+  PageModel({
     required this.id,
     required this.notebookId,
     required this.ownerUid,
@@ -1417,11 +1462,20 @@ class PageModel {
     this.elements = const [],
     this.shapes = const [],
     this.textBoxes = const [],
+    double? lineHeight,
+    double? firstLineY,
     this.recognizedText = '',
     this.isBookmarked = false,
     this.version = 1,
     this.checksum = '',
-  });
+  })  : lineHeight = (lineHeight != null && lineHeight > 0)
+            ? lineHeight
+            : inferLineMetrics(paperType, pageWidth: width, pageHeight: height)
+                .lineHeight,
+        firstLineY = (firstLineY != null && firstLineY > 0)
+            ? firstLineY
+            : inferLineMetrics(paperType, pageWidth: width, pageHeight: height)
+                .firstLineY;
 
   final String id;
   final String notebookId;
@@ -1439,6 +1493,8 @@ class PageModel {
   final List<PageElementModel> elements;
   final List<VectorShapeModel> shapes;
   final List<TextBoxItem> textBoxes;
+  final double lineHeight;
+  final double firstLineY;
   final String recognizedText;
   final bool isBookmarked;
   final DateTime updatedAt;
@@ -1457,6 +1513,8 @@ class PageModel {
       'elements': elements.map((e) => e.toJson()).toList(),
       'shapes': shapes.map((s) => s.toJson()).toList(),
       'textBoxes': textBoxes.map((t) => t.toJson()).toList(),
+      'lineHeight': lineHeight,
+      'firstLineY': firstLineY,
       'recognizedText': recognizedText,
       'isBookmarked': isBookmarked,
     }));
@@ -1477,29 +1535,38 @@ class PageModel {
     List<PageElementModel>? elements,
     List<VectorShapeModel>? shapes,
     List<TextBoxItem>? textBoxes,
+    double? lineHeight,
+    double? firstLineY,
     String? recognizedText,
     bool? isBookmarked,
     DateTime? updatedAt,
     int? version,
     String? checksum,
   }) {
+    final nextPaperType = paperType ?? this.paperType;
+    final nextW = width ?? this.width;
+    final nextH = height ?? this.height;
+    final paperChanged =
+        paperType != null && paperType != this.paperType;
     return PageModel(
       id: id,
       notebookId: notebookId,
       ownerUid: ownerUid ?? this.ownerUid,
       pageIndex: pageIndex ?? this.pageIndex,
-      paperType: paperType ?? this.paperType,
+      paperType: nextPaperType,
       paperColorValue: paperColorValue ?? this.paperColorValue,
       templateId: templateId ?? this.templateId,
       customBackgroundPath: customBackgroundPath ?? this.customBackgroundPath,
       pdfPageIndex: pdfPageIndex ?? this.pdfPageIndex,
       rotationDegrees: rotationDegrees ?? this.rotationDegrees,
-      width: width ?? this.width,
-      height: height ?? this.height,
+      width: nextW,
+      height: nextH,
       strokes: strokes ?? this.strokes,
       elements: elements ?? this.elements,
       shapes: shapes ?? this.shapes,
       textBoxes: textBoxes ?? this.textBoxes,
+      lineHeight: lineHeight ?? (paperChanged ? null : this.lineHeight),
+      firstLineY: firstLineY ?? (paperChanged ? null : this.firstLineY),
       recognizedText: recognizedText ?? this.recognizedText,
       isBookmarked: isBookmarked ?? this.isBookmarked,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -1525,6 +1592,8 @@ class PageModel {
         'elements_json': jsonEncode(elements.map((e) => e.toJson()).toList()),
         'shapes_json': jsonEncode(shapes.map((s) => s.toJson()).toList()),
         'text_boxes_json': jsonEncode(textBoxes.map((t) => t.toJson()).toList()),
+        'line_height': lineHeight,
+        'first_line_y': firstLineY,
         'recognized_text': recognizedText,
         'is_bookmarked': isBookmarked ? 1 : 0,
         'updated_at': updatedAt.toIso8601String(),
@@ -1539,21 +1608,36 @@ class PageModel {
         jsonDecode(m['elements_json'] as String? ?? '[]') as List<dynamic>;
     final shapesRaw =
         jsonDecode(m['shapes_json'] as String? ?? '[]') as List<dynamic>;
-    final textBoxesRaw =
-        jsonDecode(m['text_boxes_json'] as String? ?? '[]') as List<dynamic>;
+    final List<dynamic> textBoxesRaw;
+    if (m['text_boxes_json'] is String) {
+      textBoxesRaw = jsonDecode(m['text_boxes_json'] as String) as List<dynamic>;
+    } else if (m['textBoxes'] is List) {
+      textBoxesRaw = m['textBoxes'] as List<dynamic>;
+    } else {
+      textBoxesRaw = const [];
+    }
+    final paperType = PaperType.fromName(m['paper_type'] as String?);
+    final w = (m['width'] as num?)?.toDouble() ?? 794;
+    final h = (m['height'] as num?)?.toDouble() ?? 1123;
+    final rawLineHeight =
+        (m['line_height'] as num? ?? m['lineHeight'] as num?)?.toDouble();
+    final rawFirstLineY =
+        (m['first_line_y'] as num? ?? m['firstLineY'] as num?)?.toDouble();
+    final inferred = inferLineMetrics(paperType, pageWidth: w, pageHeight: h);
+
     return PageModel(
       id: m['id'] as String,
       notebookId: m['notebook_id'] as String,
       ownerUid: m['owner_uid'] as String? ?? 'local',
       pageIndex: m['page_index'] as int? ?? 0,
-      paperType: PaperType.fromName(m['paper_type'] as String?),
+      paperType: paperType,
       paperColorValue: m['paper_color'] as int? ?? 0xFFFCFBF7,
       templateId: m['template_id'] as String?,
       customBackgroundPath: m['custom_background_path'] as String?,
       pdfPageIndex: m['pdf_page_index'] as int?,
       rotationDegrees: m['rotation_degrees'] as int? ?? 0,
-      width: (m['width'] as num?)?.toDouble() ?? 794,
-      height: (m['height'] as num?)?.toDouble() ?? 1123,
+      width: w,
+      height: h,
       strokes: strokesRaw
           .map((e) => StrokeModel.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
@@ -1568,6 +1652,12 @@ class PageModel {
       textBoxes: textBoxesRaw
           .map((e) => TextBoxItem.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
+      lineHeight: (rawLineHeight != null && rawLineHeight > 0)
+          ? rawLineHeight
+          : inferred.lineHeight,
+      firstLineY: (rawFirstLineY != null && rawFirstLineY > 0)
+          ? rawFirstLineY
+          : inferred.firstLineY,
       recognizedText: m['recognized_text'] as String? ?? '',
       isBookmarked: (m['is_bookmarked'] as int? ?? 0) == 1,
       updatedAt: DateTime.parse(m['updated_at'] as String),

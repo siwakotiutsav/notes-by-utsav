@@ -345,6 +345,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                   y: snapped.origin.dy.clamp(4.0, widget.height - 28.0).toDouble(),
                   fontSize: snapped.fontSize,
                   isLineAligned: snapped.isSnappedToLine,
+                  lineIndex: snapped.lineIndex,
                 )
               : item)
           .toList();

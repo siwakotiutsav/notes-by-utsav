@@ -1118,6 +1118,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           color: _penColor.toARGB32(),
           alternates: line.candidates,
           isLineAligned: line.placement.isSnappedToLine,
+          lineIndex: line.placement.lineIndex,
         );
         newTextBoxes.add(tb);
         recognizedBuffers.add(line.bestText);

@@ -11,7 +11,7 @@ class AppDatabase {
       : _factory = factory ?? databaseFactory,
         _customPath = customPath;
 
-  static const int currentSchemaVersion = 4;
+  static const int currentSchemaVersion = 5;
   static const String localOwnerUid = 'local';
   static const _uuid = Uuid();
 
@@ -56,6 +56,9 @@ class AppDatabase {
       if (version >= 4) {
         await _migrateV3ToV4(txn);
       }
+      if (version >= 5) {
+        await _migrateV4ToV5(txn);
+      }
     });
   }
 
@@ -69,6 +72,9 @@ class AppDatabase {
       }
       if (oldVersion < 4 && newVersion >= 4) {
         await _migrateV3ToV4(txn);
+      }
+      if (oldVersion < 5 && newVersion >= 5) {
+        await _migrateV4ToV5(txn);
       }
     });
   }
@@ -89,6 +95,20 @@ class AppDatabase {
     if (!hasTextBoxes) {
       await db.execute(
         "ALTER TABLE pages ADD COLUMN text_boxes_json TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+  }
+
+  static Future<void> _migrateV4ToV5(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(pages)');
+    if (!cols.any((c) => c['name'] == 'line_height')) {
+      await db.execute(
+        'ALTER TABLE pages ADD COLUMN line_height REAL NOT NULL DEFAULT 32',
+      );
+    }
+    if (!cols.any((c) => c['name'] == 'first_line_y')) {
+      await db.execute(
+        'ALTER TABLE pages ADD COLUMN first_line_y REAL NOT NULL DEFAULT 64',
       );
     }
   }

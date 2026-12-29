@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show Offset, Rect;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
+import 'package:flutter/material.dart' show Colors;
 import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart'
     as ml_ink;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart'
@@ -48,7 +50,7 @@ class HandwritingLineCluster {
   });
 
   final List<StrokeModel> strokes;
-  final Rect bounds;
+  final ui.Rect bounds;
   final double midY;
 }
 
@@ -59,12 +61,14 @@ class AlignedTextPlacement {
     required this.fontSize,
     required this.snappedBaselineY,
     required this.isSnappedToLine,
+    this.lineIndex,
   });
 
-  final Offset origin;
+  final ui.Offset origin;
   final double fontSize;
   final double snappedBaselineY;
   final bool isSnappedToLine;
+  final int? lineIndex;
 }
 
 /// Recognition output for a single clustered handwritten line, including top
@@ -80,7 +84,7 @@ class LineRecognitionResult {
 
   final int lineIndex;
   final List<StrokeModel> strokes;
-  final Rect bounds;
+  final ui.Rect bounds;
   final List<String> candidates;
   final AlignedTextPlacement placement;
 
@@ -220,7 +224,7 @@ class HandwritingLineLayoutEngine {
     for (int i = 0; i < clusters.length; i++) {
       final lineStrokes = clusters[i]
         ..sort((a, b) => a.bounds.left.compareTo(b.bounds.left));
-      Rect union = lineStrokes.first.bounds;
+      ui.Rect union = lineStrokes.first.bounds;
       for (int j = 1; j < lineStrokes.length; j++) {
         union = union.expandToInclude(lineStrokes[j].bounds);
       }
@@ -276,41 +280,54 @@ class HandwritingLineLayoutEngine {
   /// lined/grid templates with `fontSize = lineHeight * 0.65`, or places it at
   /// the original stroke bounding-box origin on blank pages.
   static AlignedTextPlacement snapTextBlockToLine({
-    required Rect strokeBounds,
+    required ui.Rect strokeBounds,
     required PaperType paperType,
     required double pageWidth,
     required double pageHeight,
     double defaultFontSize = 18.0,
+    double? overrideLineHeight,
+    double? overrideFirstLineY,
   }) {
     final metrics = computeRuledLineMetrics(
       paperType,
       pageWidth: pageWidth,
       pageHeight: pageHeight,
     );
+    final isLined =
+        metrics.isLined || (overrideLineHeight != null && overrideLineHeight > 0);
+    final lineHeight = (overrideLineHeight != null && overrideLineHeight > 0)
+        ? overrideLineHeight
+        : metrics.lineHeight;
+    final firstLineY = (overrideFirstLineY != null && overrideFirstLineY > 0)
+        ? overrideFirstLineY
+        : metrics.firstLineY;
 
-    if (!metrics.isLined || metrics.lineHeight <= 0) {
+    if (!isLined || lineHeight <= 0) {
       return AlignedTextPlacement(
-        origin: Offset(strokeBounds.left, strokeBounds.top),
+        origin: ui.Offset(strokeBounds.left, strokeBounds.top),
         fontSize: defaultFontSize,
         snappedBaselineY: strokeBounds.bottom,
         isSnappedToLine: false,
+        lineIndex: null,
       );
     }
 
-    final fontSize = (metrics.lineHeight * 0.65).clamp(11.0, 28.0).toDouble();
-    // Snap the stroke's bottom (baseline proxy) to the nearest ruled line Y.
-    final rawIndex =
-        ((strokeBounds.bottom - metrics.firstLineY) / metrics.lineHeight).round();
+    final fontSize = (lineHeight * 0.65).clamp(11.0, 28.0).toDouble();
+    // Snap centerY to the nearest ruled line:
+    // firstLineY + ((centerY - firstLineY) / lineHeight).round() * lineHeight
+    final centerY = strokeBounds.center.dy;
+    final rawIndex = ((centerY - firstLineY) / lineHeight).round();
     final lineIndex = math.max(0, rawIndex);
-    final snappedBaselineY = metrics.firstLineY + lineIndex * metrics.lineHeight;
-    // Position top of text box so baseline sits directly ON the ruled line.
+    final snappedBaselineY = firstLineY + lineIndex * lineHeight;
+    // Position top of text box so baseline sits cleanly ON the ruled line.
     final textTopY = math.max(4.0, snappedBaselineY - fontSize * 1.12);
 
     return AlignedTextPlacement(
-      origin: Offset(strokeBounds.left, textTopY),
+      origin: ui.Offset(strokeBounds.left, textTopY),
       fontSize: fontSize,
       snappedBaselineY: snappedBaselineY,
       isSnappedToLine: true,
+      lineIndex: lineIndex,
     );
   }
 }
@@ -405,9 +422,109 @@ class HandwritingRecognitionService {
     }
   }
 
-  /// High-accuracy line-clustered handwriting-to-text conversion using actual
-  /// S Pen stroke coordinates + timestamps, returning ranked candidates and
-  /// ruled-line-snapped placements for each line.
+  /// Renders ONLY the selected strokes onto a crisp off-screen high-resolution
+  /// PNG (pure white background, uniform padding, 2x scale, bold black ink,
+  /// zero template grid lines) for the bundled zero-download Latin ML Kit OCR.
+  static Future<
+      ({
+        Uint8List pngBytes,
+        ui.Rect sourceBounds,
+        double effectiveScale,
+        double padding,
+      })?> renderStrokesToCleanPng(
+    List<StrokeModel> strokes, {
+    double scale = 2.0,
+    double padding = 28.0,
+  }) async {
+    final valid = strokes.where((s) => s.points.isNotEmpty).toList();
+    if (valid.isEmpty) return null;
+
+    ui.Rect union = valid.first.bounds;
+    for (int i = 1; i < valid.length; i++) {
+      union = union.expandToInclude(valid[i].bounds);
+    }
+
+    final logicalW = math.max(64.0, union.width + padding * 2);
+    final logicalH = math.max(48.0, union.height + padding * 2);
+    final maxDim = math.max(logicalW, logicalH);
+    final effectiveScale =
+        (maxDim * scale > 2048.0) ? (2048.0 / maxDim) : scale;
+    final pixelW = math.max(64, (logicalW * effectiveScale).ceil());
+    final pixelH = math.max(48, (logicalH * effectiveScale).ceil());
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(
+      recorder,
+      ui.Rect.fromLTWH(0, 0, pixelW.toDouble(), pixelH.toDouble()),
+    );
+
+    // Pure white background with zero template grid lines.
+    canvas.drawRect(
+      ui.Rect.fromLTWH(0, 0, pixelW.toDouble(), pixelH.toDouble()),
+      ui.Paint()..color = Colors.white,
+    );
+
+    canvas.scale(effectiveScale, effectiveScale);
+    canvas.translate(padding - union.left, padding - union.top);
+
+    final inkPaint = ui.Paint()
+      ..color = Colors.black
+      ..style = ui.PaintingStyle.stroke
+      ..strokeCap = ui.StrokeCap.round
+      ..strokeJoin = ui.StrokeJoin.round
+      ..isAntiAlias = true;
+
+    for (final s in valid) {
+      if (s.penType == PenType.highlighter) continue;
+      final pts = s.points;
+      final strokeW = math.max(2.6, s.width * 1.15);
+      if (pts.length == 1) {
+        canvas.drawCircle(
+          pts.first.offset,
+          strokeW * 0.5,
+          ui.Paint()..color = Colors.black,
+        );
+        continue;
+      }
+      inkPaint.strokeWidth = strokeW;
+      final path = ui.Path()..moveTo(pts.first.x, pts.first.y);
+      for (int i = 1; i < pts.length; i++) {
+        final prev = pts[i - 1];
+        final curr = pts[i];
+        if (i < pts.length - 1) {
+          final midX = (prev.x + curr.x) * 0.5;
+          final midY = (prev.y + curr.y) * 0.5;
+          path.quadraticBezierTo(prev.x, prev.y, midX, midY);
+        } else {
+          path.lineTo(curr.x, curr.y);
+        }
+      }
+      canvas.drawPath(path, inkPaint);
+    }
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(pixelW, pixelH);
+    try {
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return null;
+      return (
+        pngBytes: byteData.buffer.asUint8List(),
+        sourceBounds: union,
+        effectiveScale: effectiveScale,
+        padding: padding,
+      );
+    } finally {
+      image.dispose();
+    }
+  }
+
+  /// Hybrid Zero-Download Recognition Engine (v2.4.0):
+  /// 1. If the optional ML Kit Digital Ink (`en`) model is already downloaded,
+  ///    prefer stroke-based Digital Ink recognition first.
+  /// 2. Otherwise (or as instant fallback), render ONLY the selected strokes
+  ///    to a clean 2x off-screen PNG and run the **bundled** Android Latin ML
+  ///    Kit Text Recognizer (`com.google.mlkit:text-recognition:16.0.1`) with
+  ///    zero extra downloads required!
   static Future<PageHandwritingConversionResult> recognizeLinesWithAlignment({
     required List<StrokeModel> strokes,
     required PaperType paperType,
@@ -419,7 +536,7 @@ class HandwritingRecognitionService {
       return const PageHandwritingConversionResult(
         success: false,
         lines: [],
-        engineName: 'ML Kit Digital Ink',
+        engineName: 'Bundled ML Kit OCR',
         statusMessage: 'Select or draw handwritten strokes first.',
       );
     }
@@ -428,101 +545,193 @@ class HandwritingRecognitionService {
       return const PageHandwritingConversionResult(
         success: false,
         lines: [],
-        engineName: 'ML Kit Digital Ink (Android Only)',
+        engineName: 'Bundled ML Kit OCR (Android Only)',
         statusMessage:
-            'On-device Digital Ink recognition runs on Android devices. Original handwriting is preserved.',
+            'On-device handwriting recognition runs on Android devices. Original handwriting is preserved.',
       );
     }
 
+    final metrics = HandwritingLineLayoutEngine.computeRuledLineMetrics(
+      paperType,
+      pageWidth: pageWidth,
+      pageHeight: pageHeight,
+    );
+
+    // 1. Optional Pro Engine: If the Digital Ink model is already downloaded,
+    //    try stroke-based recognition first.
     try {
-      final downloaded = await isLanguageModelDownloaded(
+      final inkModelReady = await isLanguageModelDownloaded(
         languageCode: languageCode,
       );
       if (kDebugMode) {
         debugPrint(
-          '[MLKit/DigitalInk] isModelDownloaded("$languageCode")=$downloaded, '
-          'inputStrokes=${strokes.length}, paperType=${paperType.name}',
+          '[MLKit/Hybrid] digitalInkReady=$inkModelReady, '
+          'strokes=${strokes.length}, paperType=${paperType.name}',
         );
       }
-      if (!downloaded) {
+      if (inkModelReady) {
+        final clusters = HandwritingLineLayoutEngine.clusterStrokesIntoLines(
+          strokes,
+          templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
+        );
+        final recognizer =
+            ml_ink.DigitalInkRecognizer(languageCode: languageCode);
+        final recognizedLines = <LineRecognitionResult>[];
+        try {
+          for (int i = 0; i < clusters.length; i++) {
+            final cluster = clusters[i];
+            final ink = _buildMlKitInk(cluster.strokes);
+            if (ink.strokes.isEmpty) continue;
+            final rawCandidates = await recognizer.recognize(ink);
+            final cleaned = rawCandidates
+                .map((c) => c.text.trim())
+                .where((t) => t.isNotEmpty)
+                .toSet()
+                .take(3)
+                .toList();
+            if (cleaned.isEmpty) continue;
+            final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
+              strokeBounds: cluster.bounds,
+              paperType: paperType,
+              pageWidth: pageWidth,
+              pageHeight: pageHeight,
+            );
+            recognizedLines.add(LineRecognitionResult(
+              lineIndex: i,
+              strokes: cluster.strokes,
+              bounds: cluster.bounds,
+              candidates: cleaned,
+              placement: placement,
+            ));
+          }
+        } finally {
+          await recognizer.close();
+        }
+        if (recognizedLines.isNotEmpty) {
+          return PageHandwritingConversionResult(
+            success: true,
+            lines: recognizedLines,
+            engineName: 'ML Kit Digital Ink (Pro Offline)',
+            statusMessage:
+                'Converted ${recognizedLines.length} line(s) offline${metrics.isLined ? " and aligned to notebook lines" : ""}.',
+          );
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[MLKit/Hybrid] Digital Ink fallback to bundled OCR: $e');
+      }
+    }
+
+    // 2. Bundled Zero-Download Engine: Off-screen 2x clean PNG -> Latin ML Kit
+    //    TextRecognizer (extracts TextBlock/TextLine words, zero downloads!).
+    File? tempPng;
+    final textRecognizer =
+        ml_text.TextRecognizer(script: ml_text.TextRecognitionScript.latin);
+    try {
+      final rendered = await renderStrokesToCleanPng(strokes);
+      if (rendered == null) {
         return const PageHandwritingConversionResult(
           success: false,
           lines: [],
-          engineName: 'ML Kit Digital Ink',
-          statusMessage:
-              'The offline English handwriting model needs a one-time download.',
-          modelDownloadRequired: true,
+          engineName: 'Bundled ML Kit OCR',
+          statusMessage: 'Could not render selected strokes for recognition.',
         );
       }
 
-      final metrics = HandwritingLineLayoutEngine.computeRuledLineMetrics(
-        paperType,
-        pageWidth: pageWidth,
-        pageHeight: pageHeight,
+      tempPng = File(
+        '${Directory.systemTemp.path}/nbu_ocr_${DateTime.now().microsecondsSinceEpoch}.png',
       );
-      final clusters = HandwritingLineLayoutEngine.clusterStrokesIntoLines(
-        strokes,
-        templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
-      );
-      if (kDebugMode) {
-        debugPrint(
-          '[MLKit/DigitalInk] Clustered into ${clusters.length} line(s), '
-          'isLined=${metrics.isLined}, lineHeight=${metrics.lineHeight.toStringAsFixed(1)}',
-        );
-      }
+      await tempPng.writeAsBytes(rendered.pngBytes, flush: true);
 
-      final recognizer =
-          ml_ink.DigitalInkRecognizer(languageCode: languageCode);
+      final inputImage = ml_text.InputImage.fromFilePath(tempPng.path);
+      final recognized = await textRecognizer.processImage(inputImage);
+
       final recognizedLines = <LineRecognitionResult>[];
-      try {
-        for (int i = 0; i < clusters.length; i++) {
-          final cluster = clusters[i];
-          final ink = _buildMlKitInk(cluster.strokes);
-          if (ink.strokes.isEmpty) continue;
-          final rawCandidates = await recognizer.recognize(ink);
-          final cleaned = rawCandidates
-              .map((c) => c.text.trim())
-              .where((t) => t.isNotEmpty)
-              .toSet()
-              .take(3)
-              .toList();
-          if (kDebugMode) {
-            debugPrint(
-              '[MLKit/DigitalInk] Line $i (${cluster.strokes.length} strokes) -> $cleaned',
-            );
-          }
-          if (cleaned.isEmpty) continue;
+      int lineIdx = 0;
+
+      for (final block in recognized.blocks) {
+        for (final line in block.lines) {
+          final text = line.text.trim();
+          if (text.isEmpty) continue;
+          final box = line.boundingBox;
+          final pageBounds = ui.Rect.fromLTRB(
+            rendered.sourceBounds.left +
+                (box.left / rendered.effectiveScale) -
+                rendered.padding,
+            rendered.sourceBounds.top +
+                (box.top / rendered.effectiveScale) -
+                rendered.padding,
+            rendered.sourceBounds.left +
+                (box.right / rendered.effectiveScale) -
+                rendered.padding,
+            rendered.sourceBounds.top +
+                (box.bottom / rendered.effectiveScale) -
+                rendered.padding,
+          );
           final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
-            strokeBounds: cluster.bounds,
+            strokeBounds: pageBounds,
+            paperType: paperType,
+            pageWidth: pageWidth,
+            pageHeight: pageHeight,
+          );
+          recognizedLines.add(LineRecognitionResult(
+            lineIndex: lineIdx++,
+            strokes: strokes,
+            bounds: pageBounds,
+            candidates: [text],
+            placement: placement,
+          ));
+        }
+      }
+
+      // Fallback if ML Kit returned full text without individual line boxes.
+      if (recognizedLines.isEmpty && recognized.text.trim().isNotEmpty) {
+        final fallbackLines = recognized.text
+            .trim()
+            .split('\n')
+            .map((l) => l.trim())
+            .where((l) => l.isNotEmpty)
+            .toList();
+        final lineStep = metrics.isLined ? metrics.lineHeight : 32.0;
+        for (int i = 0; i < fallbackLines.length; i++) {
+          final b = ui.Rect.fromLTWH(
+            rendered.sourceBounds.left,
+            rendered.sourceBounds.top + i * lineStep,
+            rendered.sourceBounds.width,
+            lineStep,
+          );
+          final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
+            strokeBounds: b,
             paperType: paperType,
             pageWidth: pageWidth,
             pageHeight: pageHeight,
           );
           recognizedLines.add(LineRecognitionResult(
             lineIndex: i,
-            strokes: cluster.strokes,
-            bounds: cluster.bounds,
-            candidates: cleaned,
+            strokes: strokes,
+            bounds: b,
+            candidates: [fallbackLines[i]],
             placement: placement,
           ));
         }
-      } finally {
-        await recognizer.close();
       }
 
       if (recognizedLines.isEmpty) {
         return const PageHandwritingConversionResult(
           success: false,
           lines: [],
-          engineName: 'ML Kit Digital Ink (On-Device)',
-          statusMessage: 'Could not recognize text clearly from the strokes.',
+          engineName: 'Bundled ML Kit OCR (Offline)',
+          statusMessage:
+              'Could not read clear text from the selected handwriting. Try writing slightly larger or selecting one line at a time.',
         );
       }
 
+      recognizedLines.sort((a, b) => a.bounds.top.compareTo(b.bounds.top));
       return PageHandwritingConversionResult(
         success: true,
         lines: recognizedLines,
-        engineName: 'ML Kit Digital Ink (On-Device)',
+        engineName: 'Bundled ML Kit OCR (Zero-Download Offline)',
         statusMessage:
             'Converted ${recognizedLines.length} line(s) offline${metrics.isLined ? " and aligned to notebook lines" : ""}.',
       );
@@ -530,9 +739,16 @@ class HandwritingRecognitionService {
       return PageHandwritingConversionResult(
         success: false,
         lines: const [],
-        engineName: 'ML Kit Digital Ink',
-        statusMessage: 'Recognition unavailable right now: $e',
+        engineName: 'Bundled ML Kit OCR',
+        statusMessage: 'Offline recognition failed: $e',
       );
+    } finally {
+      await textRecognizer.close();
+      if (tempPng != null && await tempPng.exists()) {
+        try {
+          await tempPng.delete();
+        } catch (_) {}
+      }
     }
   }
 
