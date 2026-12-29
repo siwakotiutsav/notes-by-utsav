@@ -2,6 +2,22 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [2.2.0] - 2026-12-29
+
+### Fixed
+- **Offline ML Kit Handwriting-to-Text (`google_mlkit_digital_ink_recognition`)**:
+  - Added strict monotonic integer millisecond timestamp normalization (`HandwritingLineLayoutEngine.normalizeMonotonicTimestamps`) so duplicate, zero, or out-of-order stylus timestamps never cause ML Kit to reject or misread strokes.
+  - Added explicit offline/failure error handling and Retry support in the `en` model download dialog (never failing silently), expanded R8/ProGuard keep rules for ML Kit plugin classes, and added debug-build diagnostic logs.
+
+### Added & Improved
+- **Eraser Tool Vector Object Selection & Deletion**: Tap any vector shape with the Eraser to select it (showing its 8 resize handles, rotation handle, and Shape Style Bar); swipe/scrub across a shape with the Eraser to delete it in a single stroke with full **Undo** support; tap empty space to deselect.
+- **Smallest Default Pen Size**: Initial pen thickness now defaults to the smallest preset (`1.8`, index `0`) on fresh installs and when no saved preference exists.
+- **Updated Zoom Dropdown Presets**: Quick zoom selector now offers exact presets `100%`, `150%`, `175%`, `200%`, `225%`, `250%`, and `300%` (updating `lockedScale` when Lock Zoom is ON while keeping manual 2-finger pinch-to-zoom free when unlocked).
+- **S Pen Hover Preview Ring (Wacom EMR)**: Lightweight `PointerHoverEvent` cursor ring scaled to active pen or eraser width that hides immediately on pointer exit or touch down.
+- **3-Slot Favorites Pen Tray**: Tap any of the 3 quick-swap slots to activate its tool, color, and width; long-press any slot to save the active pen configuration (persisted across restarts).
+- **Collapsible Minimal Toolbar Mode**: Collapse secondary toolbars into a sleek minimal floating bar (expand, undo/redo, active pen/eraser indicator, zoom lock), persisted across sessions.
+- **Quick Page Strip / Thumbnail Drawer**: Miniature page previews with stroke counts, one-tap page jumping, drag-and-drop reordering, and one-tap duplicate & confirmed delete buttons.
+
 ## [2.1.0] - 2026-12-28
 
 ### Added

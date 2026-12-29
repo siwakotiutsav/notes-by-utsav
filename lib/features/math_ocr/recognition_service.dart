@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show Offset, Rect;
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart'
     as ml_ink;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart'
@@ -234,6 +235,43 @@ class HandwritingLineLayoutEngine {
     return result;
   }
 
+  /// Produces strictly monotonically increasing integer millisecond timestamps
+  /// across a list of strokes so ML Kit Digital Ink never rejects or misreads
+  /// strokes due to duplicate, zero, or out-of-order `t` values.
+  static List<List<StrokePoint>> normalizeMonotonicTimestamps(
+    List<StrokeModel> strokes, {
+    int minPointStepMs = 2,
+    int strokeGapMs = 25,
+  }) {
+    final normalized = <List<StrokePoint>>[];
+    int lastT = 0;
+
+    for (final s in strokes) {
+      if (s.points.isEmpty) continue;
+      if (lastT > 0) {
+        lastT += strokeGapMs;
+      }
+      final outPts = <StrokePoint>[];
+      for (final pt in s.points) {
+        final rawT = pt.timestampMs;
+        final nextT = (rawT > lastT) ? rawT : (lastT + minPointStepMs);
+        lastT = nextT;
+        outPts.add(StrokePoint(
+          x: pt.x.isFinite ? pt.x : 0.0,
+          y: pt.y.isFinite ? pt.y : 0.0,
+          pressure: pt.pressure,
+          tilt: pt.tilt,
+          orientation: pt.orientation,
+          timestampMs: nextT,
+        ));
+      }
+      if (outPts.isNotEmpty) {
+        normalized.add(outPts);
+      }
+    }
+    return normalized;
+  }
+
   /// Snaps a converted text block's baseline onto the nearest ruled line on
   /// lined/grid templates with `fontSize = lineHeight * 0.65`, or places it at
   /// the original stroke bounding-box origin on blank pages.
@@ -299,15 +337,41 @@ class HandwritingRecognitionService {
     }
   }
 
-  static Future<bool> downloadLanguageModel({
+  static Future<({bool success, String? errorMessage})> downloadLanguageModel({
     String languageCode = defaultLanguageCode,
   }) async {
-    if (!Platform.isAndroid) return false;
+    if (!Platform.isAndroid) {
+      return (
+        success: false,
+        errorMessage: 'On-device Digital Ink model download is only available on Android.',
+      );
+    }
     try {
       final manager = ml_ink.DigitalInkRecognizerModelManager();
-      return await manager.downloadModel(languageCode);
-    } catch (_) {
-      return false;
+      if (kDebugMode) {
+        debugPrint('[MLKit/DigitalInk] Downloading model "$languageCode"...');
+      }
+      final ok = await manager.downloadModel(languageCode);
+      if (kDebugMode) {
+        debugPrint('[MLKit/DigitalInk] Download "$languageCode" result=$ok');
+      }
+      if (!ok) {
+        return (
+          success: false,
+          errorMessage:
+              'Model download did not complete. Check your internet connection and try again.',
+        );
+      }
+      return (success: true, errorMessage: null);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[MLKit/DigitalInk] Download "$languageCode" error: $e');
+      }
+      return (
+        success: false,
+        errorMessage:
+            'Could not download offline handwriting model (device may be offline): $e',
+      );
     }
   }
 
@@ -344,6 +408,12 @@ class HandwritingRecognitionService {
       final downloaded = await isLanguageModelDownloaded(
         languageCode: languageCode,
       );
+      if (kDebugMode) {
+        debugPrint(
+          '[MLKit/DigitalInk] isModelDownloaded("$languageCode")=$downloaded, '
+          'inputStrokes=${strokes.length}, paperType=${paperType.name}',
+        );
+      }
       if (!downloaded) {
         return const PageHandwritingConversionResult(
           success: false,
@@ -364,6 +434,12 @@ class HandwritingRecognitionService {
         strokes,
         templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
       );
+      if (kDebugMode) {
+        debugPrint(
+          '[MLKit/DigitalInk] Clustered into ${clusters.length} line(s), '
+          'isLined=${metrics.isLined}, lineHeight=${metrics.lineHeight.toStringAsFixed(1)}',
+        );
+      }
 
       final recognizer =
           ml_ink.DigitalInkRecognizer(languageCode: languageCode);
@@ -380,6 +456,11 @@ class HandwritingRecognitionService {
               .toSet()
               .take(3)
               .toList();
+          if (kDebugMode) {
+            debugPrint(
+              '[MLKit/DigitalInk] Line $i (${cluster.strokes.length} strokes) -> $cleaned',
+            );
+          }
           if (cleaned.isEmpty) continue;
           final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
             strokeBounds: cluster.bounds,
@@ -427,15 +508,15 @@ class HandwritingRecognitionService {
 
   static ml_ink.Ink _buildMlKitInk(List<StrokeModel> strokes) {
     final ink = ml_ink.Ink();
-    int syntheticTime = 1;
-    for (final s in strokes) {
+    final normalized =
+        HandwritingLineLayoutEngine.normalizeMonotonicTimestamps(strokes);
+    for (final pts in normalized) {
       final mlStroke = ml_ink.Stroke();
-      for (final pt in s.points) {
-        final t = pt.timestampMs > 0 ? pt.timestampMs : (syntheticTime += 8);
+      for (final pt in pts) {
         mlStroke.points.add(ml_ink.StrokePoint(
           x: pt.x,
           y: pt.y,
-          t: t,
+          t: pt.timestampMs,
         ));
       }
       if (mlStroke.points.isNotEmpty) {

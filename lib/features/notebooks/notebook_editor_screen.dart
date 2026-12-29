@@ -147,7 +147,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     Color(0xFF7B4DA8),
   ];
 
-  static const List<double> _quickThicknesses = [1.8, 3.0, 5.2];
+  static const List<double> _quickThicknesses = AppSettings.penThicknessPresets;
 
   PageModel? get _currentPage =>
       _pages.isNotEmpty && _currentPageIndex < _pages.length
@@ -167,6 +167,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     _softKeyboardSuppressed = widget.softKeyboardController?.isSuppressed ??
         widget.settings.softKeyboardSuppressed;
     final initialSettings = widget.settingsController?.settings ?? widget.settings;
+    _toolbarVisible = !initialSettings.toolbarCollapsed;
     if (initialSettings.isZoomLocked) {
       _zoomController.setZoomLocked(
         true,
@@ -471,6 +472,36 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _toggleToolbarCollapsed() async {
+    final nextVisible = !_toolbarVisible;
+    setState(() => _toolbarVisible = nextVisible);
+    final sc = widget.settingsController;
+    if (sc != null) {
+      await sc.update(sc.settings.copyWith(toolbarCollapsed: !nextVisible));
+    }
+  }
+
+  Future<void> _saveCurrentPenToFavoriteSlot(int slotIndex) async {
+    final sc = widget.settingsController;
+    final currentSlots = List<PenPreset>.from(_liveSettings.effectiveFavoritePens);
+    if (slotIndex < 0 || slotIndex >= currentSlots.length) return;
+    currentSlots[slotIndex] = PenPreset(
+      id: 'fav_slot_${slotIndex + 1}',
+      name: 'Slot ${slotIndex + 1}: ${_penType.label}',
+      penType: _penType,
+      colorValue: _penColor.toARGB32(),
+      thickness: _penThickness,
+      opacity: _penOpacity,
+      pressureResponse: _pressureResponse,
+      smoothing: _smoothing,
+    );
+    if (sc != null) {
+      await sc.update(sc.settings.copyWith(favoritePens: currentSlots));
+    }
+    if (mounted) setState(() {});
+    _showBriefBanner('Saved ${_penType.label} to Favorite Slot ${slotIndex + 1}');
   }
 
   void _showBriefBanner(String text) {
@@ -935,6 +966,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     if (!mounted) return false;
     bool downloading = false;
     bool ok = false;
+    String? errorMsg;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -956,6 +988,16 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 const SizedBox(height: 8),
                 const Text('Downloading English model…'),
               ],
+              if (errorMsg != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -967,12 +1009,24 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               onPressed: downloading
                   ? null
                   : () async {
-                      setLocal(() => downloading = true);
-                      ok = await HandwritingRecognitionService
+                      setLocal(() {
+                        downloading = true;
+                        errorMsg = null;
+                      });
+                      final result = await HandwritingRecognitionService
                           .downloadLanguageModel();
-                      if (ctx.mounted) Navigator.pop(ctx);
+                      ok = result.success;
+                      if (ok && ctx.mounted) {
+                        Navigator.pop(ctx);
+                      } else if (ctx.mounted) {
+                        setLocal(() {
+                          downloading = false;
+                          errorMsg = result.errorMessage ??
+                              'Download failed. Ensure Wi-Fi/internet is connected and retry.';
+                        });
+                      }
                     },
-              child: const Text('Download Now'),
+              child: Text(errorMsg != null ? 'Retry Download' : 'Download Now'),
             ),
           ],
         ),
@@ -1345,7 +1399,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 ],
               ),
               actions: [
-                // Quick Zoom Preset Selector (100%, 150%, 200%, 500%) + Lock Zoom Toggle
+                // Quick Zoom Preset Selector (100%..300%) + Lock Zoom Toggle
                 if (_scrollMode == PageScrollDirection.singleZoomable)
                   ValueListenableBuilder<ZoomTransformState>(
                     valueListenable: _zoomController,
@@ -1356,7 +1410,8 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                         children: [
                           PopupMenuButton<double>(
                             key: const ValueKey('zoom_preset_menu_btn'),
-                            tooltip: 'Quick Zoom Presets (100%, 150%, 200%, 500%)',
+                            tooltip:
+                                'Quick Zoom Presets (100%, 150%, 175%, 200%, 225%, 250%, 300%)',
                             onSelected: (value) {
                               if (value < 0) {
                                 _resetZoomToFit();
@@ -1370,9 +1425,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                                   value: preset,
                                   checked: (z.scale - preset).abs() < 0.02,
                                   child: Text(
-                                    preset == 5.0
-                                        ? '500% (Max)'
-                                        : '${(preset * 100).round()}%',
+                                    '${(preset * 100).round()}%',
                                     style: const TextStyle(fontWeight: FontWeight.w600),
                                   ),
                                 ),
@@ -1481,12 +1534,14 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                       .toList(),
                 ),
                 IconButton(
-                  tooltip: _toolbarVisible ? 'Hide Writing Toolbar' : 'Show Writing Toolbar',
+                  key: const ValueKey('toolbar_collapse_toggle_btn'),
+                  tooltip: _toolbarVisible
+                      ? 'Collapse to Minimal Toolbar'
+                      : 'Expand Full Writing Toolbar',
                   icon: Icon(_toolbarVisible
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded),
-                  onPressed: () =>
-                      setState(() => _toolbarVisible = !_toolbarVisible),
+                      ? Icons.unfold_less_rounded
+                      : Icons.unfold_more_rounded),
+                  onPressed: _toggleToolbarCollapsed,
                 ),
                 IconButton(
                   tooltip: 'Page Thumbnails',
@@ -1566,14 +1621,16 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               children: [
                 if (!_focusMode && widget.library.openNotebookTabIds.length > 1)
                   _buildOpenTabsBar(scheme),
-                // Animated GoodNotes-inspired Top Writing Toolbar
+                // Animated GoodNotes-inspired Top Writing Toolbar (Collapsible to Minimal Floating Bar)
                 AnimatedCrossFade(
                   duration: const Duration(milliseconds: 180),
                   crossFadeState: (!_focusMode && _toolbarVisible)
                       ? CrossFadeState.showFirst
                       : CrossFadeState.showSecond,
                   firstChild: _buildGoodNotesTopToolbar(scheme),
-                  secondChild: const SizedBox.shrink(),
+                  secondChild: _focusMode
+                      ? const SizedBox.shrink()
+                      : _buildMinimalFloatingToolbar(scheme),
                 ),
                 Expanded(
                   child: Row(
@@ -2349,32 +2406,46 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
             Container(width: 1, height: 24, color: Theme.of(context).dividerColor),
             const SizedBox(width: 6),
 
-            // Favorite Pens Quick Bar
-            for (final preset in widget.settings.effectiveFavoritePens)
-              Tooltip(
-                message: preset.name,
-                child: GestureDetector(
-                  onTap: () => _applyPreset(preset),
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    decoration: BoxDecoration(
-                      color: preset.color.withValues(alpha: 0.92),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _activeTool == CanvasTool.pen &&
-                                _penType == preset.penType &&
-                                _penColor.toARGB32() == preset.colorValue
-                            ? scheme.primary
-                            : Colors.white70,
-                        width: 2.2,
+            // 3-Slot Favorites Pen Tray (Tap to activate, Long-press to save current pen)
+            for (int slotIdx = 0;
+                slotIdx < _liveSettings.effectiveFavoritePens.length;
+                slotIdx++)
+              Builder(builder: (context) {
+                final preset = _liveSettings.effectiveFavoritePens[slotIdx];
+                final isSelected = _activeTool == CanvasTool.pen &&
+                    _penType == preset.penType &&
+                    _penColor.toARGB32() == preset.colorValue &&
+                    (_penThickness - preset.thickness).abs() < 0.4;
+                return Tooltip(
+                  message:
+                      '${preset.name} (${preset.thickness.toStringAsFixed(1)}px) — Tap to use, Long-press to save current pen',
+                  child: GestureDetector(
+                    key: ValueKey('fav_pen_slot_$slotIdx'),
+                    onTap: () => _applyPreset(preset),
+                    onLongPress: () => _saveCurrentPenToFavoriteSlot(slotIdx),
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      decoration: BoxDecoration(
+                        color: preset.color.withValues(alpha: 0.92),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isSelected ? scheme.primary : Colors.white70,
+                          width: isSelected ? 2.6 : 1.6,
+                        ),
+                      ),
+                      child: Icon(
+                        preset.penType.icon,
+                        size: 13.5,
+                        color: preset.color.computeLuminance() > 0.65
+                            ? Colors.black87
+                            : Colors.white,
                       ),
                     ),
-                    child: Icon(preset.penType.icon, size: 13, color: Colors.white),
                   ),
-                ),
-              ),
+                );
+              }),
             const SizedBox(width: 6),
             IconButton(
               tooltip: 'Quick Template Switcher',
@@ -2384,6 +2455,81 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Minimal floating toolbar shown when the main toolbar is collapsed,
+  /// maximizing tablet canvas space while keeping expand, undo/redo, active
+  /// pen/eraser indicator, and zoom lock one tap away.
+  Widget _buildMinimalFloatingToolbar(ColorScheme scheme) {
+    final isEraser = _activeTool == CanvasTool.strokeEraser ||
+        _activeTool == CanvasTool.partialEraser;
+    return Container(
+      key: const ValueKey('minimal_floating_toolbar'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
+        border: Border(
+          bottom: BorderSide(color: Theme.of(context).dividerColor),
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.max,
+        children: [
+          IconButton(
+            tooltip: 'Expand Full Toolbar',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.unfold_more_rounded, size: 20),
+            onPressed: _toggleToolbarCollapsed,
+          ),
+          IconButton(
+            tooltip: 'Undo',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.undo_rounded, size: 19),
+            onPressed: () => _canvasKey.currentState?.undo(),
+          ),
+          IconButton(
+            tooltip: 'Redo',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.redo_rounded, size: 19),
+            onPressed: () => _canvasKey.currentState?.redo(),
+          ),
+          const SizedBox(width: 6),
+          ActionChip(
+            visualDensity: VisualDensity.compact,
+            avatar: Icon(
+              isEraser ? Icons.auto_fix_off_rounded : _penType.icon,
+              size: 16,
+              color: isEraser ? scheme.primary : _penColor,
+            ),
+            label: Text(
+              isEraser ? 'Eraser' : '${_penType.label} (${_penThickness.toStringAsFixed(1)})',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            onPressed: () => _handlePenEraserShortcut(fromHardwareButton: false),
+          ),
+          const SizedBox(width: 6),
+          ValueListenableBuilder<ZoomTransformState>(
+            valueListenable: _zoomController,
+            builder: (_, z, __) {
+              final locked = _zoomController.isZoomLocked;
+              return IconButton(
+                tooltip: locked
+                    ? 'Zoom Locked (${(z.scale * 100).round()}%) — Tap to unlock'
+                    : 'Lock Zoom',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                  size: 19,
+                  color: locked ? const Color(0xFFB5761A) : null,
+                ),
+                onPressed: _toggleZoomLock,
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -2656,40 +2802,57 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                     ),
                   ),
                   title: Text('Page ${i + 1}'),
-                  subtitle: pg.isBookmarked
-                      ? const Text('Bookmarked', style: TextStyle(fontSize: 10))
-                      : null,
-                  trailing: PopupMenuButton<String>(
-                    iconSize: 16,
-                    onSelected: (v) async {
-                      if (v == 'dup') {
-                        await widget.library.duplicatePage(_notebook, pg);
-                        await _loadPages();
-                      } else if (v == 'del') {
-                        await widget.library.deletePage(_notebook, pg);
-                        await _loadPages();
-                      } else if (v == 'copy_to') {
-                        final targets = widget.library.notebooks
-                            .where((n) => n.id != _notebook.id)
-                            .toList();
-                        if (targets.isNotEmpty) {
-                          await widget.library
-                              .copyPageToNotebook(pg, targets.first);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                  content: Text(
-                                      'Copied page to ${targets.first.title}')),
+                  subtitle: Text(
+                    '${pg.strokes.length} stroke${pg.strokes.length == 1 ? "" : "s"}${pg.isBookmarked ? " • ★" : ""}',
+                    style: const TextStyle(fontSize: 10.5),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Duplicate Page',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.copy_rounded, size: 15),
+                        onPressed: () async {
+                          await widget.library.duplicatePage(_notebook, pg);
+                          await _loadPages();
+                        },
+                      ),
+                      if (_pages.length > 1)
+                        IconButton(
+                          tooltip: 'Delete Page',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            size: 15,
+                            color: Colors.redAccent,
+                          ),
+                          onPressed: () async {
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Delete Page?'),
+                                content: Text(
+                                  'Delete Page ${i + 1} from "${_notebook.title}"?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Delete'),
+                                  ),
+                                ],
+                              ),
                             );
-                          }
-                        }
-                      }
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'dup', child: Text('Duplicate Page')),
-                      PopupMenuItem(
-                          value: 'copy_to', child: Text('Copy to Next Notebook')),
-                      PopupMenuItem(value: 'del', child: Text('Delete Page')),
+                            if (confirm == true) {
+                              await widget.library.deletePage(_notebook, pg);
+                              await _loadPages();
+                            }
+                          },
+                        ),
                     ],
                   ),
                   onTap: () => _goToPage(i),

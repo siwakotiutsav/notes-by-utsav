@@ -252,37 +252,28 @@ class PenPreset {
         smoothing: (json['smoothing'] as num?)?.toDouble() ?? 0.45,
       );
 
-  static List<PenPreset> defaults() => const [
+  /// Quick-swap 3-slot Favorites Pen Tray defaults (Slot 1 = smallest fine pen).
+  static List<PenPreset> defaultFavoriteSlots() => const [
         PenPreset(
-          id: 'fav_fountain_ink',
-          name: 'Indigo Fountain',
+          id: 'fav_slot_1',
+          name: 'Fine Black Pen',
           penType: PenType.fountain,
-          colorValue: 0xFF1A2347,
-          thickness: 2.8,
-          pressureResponse: 0.75,
-          smoothing: 0.50,
+          colorValue: 0xFF141721,
+          thickness: 1.8,
+          pressureResponse: 0.70,
+          smoothing: 0.45,
         ),
         PenPreset(
-          id: 'fav_ballpoint_black',
-          name: 'Obsidian Ballpoint',
+          id: 'fav_slot_2',
+          name: 'Medium Blue Pen',
           penType: PenType.ballpoint,
-          colorValue: 0xFF141721,
-          thickness: 2.4,
-          pressureResponse: 0.35,
+          colorValue: 0xFF4E68F5,
+          thickness: 3.0,
+          pressureResponse: 0.45,
           smoothing: 0.40,
         ),
         PenPreset(
-          id: 'fav_pencil_sketch',
-          name: 'Graphite Pencil',
-          penType: PenType.pencil,
-          colorValue: 0xFF475063,
-          thickness: 3.2,
-          opacity: 0.85,
-          pressureResponse: 0.70,
-          smoothing: 0.30,
-        ),
-        PenPreset(
-          id: 'fav_highlighter_gold',
+          id: 'fav_slot_3',
           name: 'Warm Highlighter',
           penType: PenType.highlighter,
           colorValue: 0xFFF7D154,
@@ -291,19 +282,16 @@ class PenPreset {
           pressureResponse: 0.15,
           smoothing: 0.55,
         ),
-        PenPreset(
-          id: 'fav_red_correction',
-          name: 'Crimson Review',
-          penType: PenType.ballpoint,
-          colorValue: 0xFFC83E4D,
-          thickness: 2.2,
-          pressureResponse: 0.40,
-          smoothing: 0.40,
-        ),
       ];
+
+  static List<PenPreset> defaults() => defaultFavoriteSlots();
 }
 
 class AppSettings {
+  /// Ordered pen width presets — index 0 (1.8) is the default smallest option.
+  static const List<double> penThicknessPresets = [1.8, 3.0, 5.2];
+  static double get defaultInitialPenThickness => penThicknessPresets.first;
+
   const AppSettings({
     this.themeMode = ThemeMode.system,
     this.accent = BrandAccent.indigoSlate,
@@ -311,10 +299,11 @@ class AppSettings {
     this.toolbarPosition = ToolbarPosition.top,
     this.writingHand = WritingHand.right,
     this.sidebarCollapsed = false,
+    this.toolbarCollapsed = false,
     this.defaultPaperType = PaperType.ruled,
     this.defaultPaperColor = 0xFFFCFBF7,
     this.defaultPenType = PenType.fountain,
-    this.defaultPenThickness = 2.8,
+    this.defaultPenThickness = 1.8,
     this.pressureSensitivity = 0.70,
     this.smoothing = 0.45,
     this.palmRejectionStylusOnly = true,
@@ -349,6 +338,7 @@ class AppSettings {
   final ToolbarPosition toolbarPosition;
   final WritingHand writingHand;
   final bool sidebarCollapsed;
+  final bool toolbarCollapsed;
   final PaperType defaultPaperType;
   final int defaultPaperColor;
   final PenType defaultPenType;
@@ -380,8 +370,16 @@ class AppSettings {
   final bool wifiAutoSyncEnabled;
   final int settingsSchemaVersion;
 
-  List<PenPreset> get effectiveFavoritePens =>
-      favoritePens.isEmpty ? PenPreset.defaults() : favoritePens;
+  List<PenPreset> get effectiveFavoritePens {
+    if (favoritePens.length == 3) return favoritePens;
+    if (favoritePens.length > 3) return favoritePens.sublist(0, 3);
+    final defaults = PenPreset.defaultFavoriteSlots();
+    if (favoritePens.isEmpty) return defaults;
+    return [
+      ...favoritePens,
+      ...defaults.sublist(favoritePens.length),
+    ];
+  }
 
   AppSettings copyWith({
     ThemeMode? themeMode,
@@ -390,6 +388,7 @@ class AppSettings {
     ToolbarPosition? toolbarPosition,
     WritingHand? writingHand,
     bool? sidebarCollapsed,
+    bool? toolbarCollapsed,
     PaperType? defaultPaperType,
     int? defaultPaperColor,
     PenType? defaultPenType,
@@ -428,6 +427,7 @@ class AppSettings {
       toolbarPosition: toolbarPosition ?? this.toolbarPosition,
       writingHand: writingHand ?? this.writingHand,
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+      toolbarCollapsed: toolbarCollapsed ?? this.toolbarCollapsed,
       defaultPaperType: defaultPaperType ?? this.defaultPaperType,
       defaultPaperColor: defaultPaperColor ?? this.defaultPaperColor,
       defaultPenType: defaultPenType ?? this.defaultPenType,
@@ -476,6 +476,7 @@ class AppSettings {
         'toolbarPosition': toolbarPosition.name,
         'writingHand': writingHand.name,
         'sidebarCollapsed': sidebarCollapsed,
+        'toolbarCollapsed': toolbarCollapsed,
         'defaultPaperType': defaultPaperType.name,
         'defaultPaperColor': defaultPaperColor,
         'defaultPenType': defaultPenType.name,
@@ -523,12 +524,14 @@ class AppSettings {
           ToolbarPosition.fromName(json['toolbarPosition'] as String?),
       writingHand: WritingHand.fromName(json['writingHand'] as String?),
       sidebarCollapsed: json['sidebarCollapsed'] as bool? ?? false,
+      toolbarCollapsed: json['toolbarCollapsed'] as bool? ?? false,
       defaultPaperType:
           PaperType.fromName(json['defaultPaperType'] as String?),
       defaultPaperColor: json['defaultPaperColor'] as int? ?? 0xFFFCFBF7,
       defaultPenType: PenType.fromName(json['defaultPenType'] as String?),
       defaultPenThickness:
-          (json['defaultPenThickness'] as num?)?.toDouble() ?? 2.8,
+          (json['defaultPenThickness'] as num?)?.toDouble() ??
+              defaultInitialPenThickness,
       pressureSensitivity:
           (json['pressureSensitivity'] as num?)?.toDouble() ?? 0.70,
       smoothing: (json['smoothing'] as num?)?.toDouble() ?? 0.45,

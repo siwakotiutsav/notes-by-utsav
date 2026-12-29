@@ -54,8 +54,8 @@ class ZoomViewportController extends ValueNotifier<ZoomTransformState> {
               )
             : initial);
 
-  /// Standard quick zoom preset factors (100%, 150%, 200%, 500%).
-  static const List<double> zoomPresets = [1.0, 1.5, 2.0, 5.0];
+  /// Quick zoom preset factors (100%, 150%, 175%, 200%, 225%, 250%, 300%).
+  static const List<double> zoomPresets = [1.0, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0];
 
   final double minScale;
   final double maxScale;

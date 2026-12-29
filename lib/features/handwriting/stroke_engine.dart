@@ -248,9 +248,14 @@ class StrokeEngine {
 
 /// Snapshot of editable canvas content for deep Undo / Redo.
 class CanvasSnapshot {
-  const CanvasSnapshot({required this.strokes, required this.elements});
+  const CanvasSnapshot({
+    required this.strokes,
+    required this.elements,
+    this.shapes = const [],
+  });
   final List<StrokeModel> strokes;
   final List<PageElementModel> elements;
+  final List<VectorShapeModel> shapes;
 }
 
 class CanvasHistoryManager {
@@ -263,10 +268,15 @@ class CanvasHistoryManager {
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
 
-  void record(List<StrokeModel> strokes, List<PageElementModel> elements) {
+  void record(
+    List<StrokeModel> strokes,
+    List<PageElementModel> elements, [
+    List<VectorShapeModel> shapes = const [],
+  ]) {
     _undoStack.add(CanvasSnapshot(
       strokes: List<StrokeModel>.from(strokes),
       elements: List<PageElementModel>.from(elements),
+      shapes: List<VectorShapeModel>.from(shapes),
     ));
     if (_undoStack.length > maxEntries) {
       _undoStack.removeAt(0);
@@ -276,24 +286,28 @@ class CanvasHistoryManager {
 
   CanvasSnapshot? undo(
     List<StrokeModel> currentStrokes,
-    List<PageElementModel> currentElements,
-  ) {
+    List<PageElementModel> currentElements, [
+    List<VectorShapeModel> currentShapes = const [],
+  ]) {
     if (_undoStack.isEmpty) return null;
     _redoStack.add(CanvasSnapshot(
       strokes: List<StrokeModel>.from(currentStrokes),
       elements: List<PageElementModel>.from(currentElements),
+      shapes: List<VectorShapeModel>.from(currentShapes),
     ));
     return _undoStack.removeLast();
   }
 
   CanvasSnapshot? redo(
     List<StrokeModel> currentStrokes,
-    List<PageElementModel> currentElements,
-  ) {
+    List<PageElementModel> currentElements, [
+    List<VectorShapeModel> currentShapes = const [],
+  ]) {
     if (_redoStack.isEmpty) return null;
     _undoStack.add(CanvasSnapshot(
       strokes: List<StrokeModel>.from(currentStrokes),
       elements: List<PageElementModel>.from(currentElements),
+      shapes: List<VectorShapeModel>.from(currentShapes),
     ));
     return _redoStack.removeLast();
   }
