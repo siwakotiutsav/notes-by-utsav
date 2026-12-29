@@ -99,6 +99,8 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   Rect _zoomLensRect = const Rect.fromLTWH(48, 96, 320, 116);
   late double _zoomWritingMagnification;
   late bool _zoomWritingAutoAdvance;
+  late bool _zoomWritingTextMode;
+  ZoomTextCursorController? _zoomTextCursor;
   Size _lastViewportSize = Size.zero;
 
   // Samsung S Pen double-press toggle state machine & native listener
@@ -164,6 +166,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     _smoothing = widget.settings.smoothing;
     _zoomWritingMagnification = widget.settings.zoomWritingMagnification;
     _zoomWritingAutoAdvance = widget.settings.zoomWritingAutoAdvance;
+    _zoomWritingTextMode = widget.settings.zoomWritingTextMode;
     _softKeyboardSuppressed = widget.softKeyboardController?.isSuppressed ??
         widget.settings.softKeyboardSuppressed;
     final initialSettings = widget.settingsController?.settings ?? widget.settings;
@@ -293,6 +296,13 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         96,
         (pg.width * 0.42).clamp(220.0, 360.0),
         116,
+      );
+      _zoomTextCursor = ZoomTextCursorController(
+        paperType: pg.paperType,
+        pageWidth: pg.width,
+        pageHeight: pg.height,
+        initialX: _zoomLensRect.left,
+        initialY: _zoomLensRect.top + 48,
       );
     }
     await _loadCurrentPageResources();
@@ -794,7 +804,30 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
             width: 420,
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (el.alternateCandidates.length > 1) ...[
+                  const Text(
+                    'Tap an alternative:',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final cand in el.alternateCandidates)
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(cand),
+                          onPressed: () {
+                            setLocal(() => textCtrl.text = cand);
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 Row(
                   children: [
                     FilterChip(
@@ -1080,6 +1113,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           height: (line.placement.fontSize * 1.9).clamp(32.0, 96.0),
           text: line.bestText,
           fontSize: line.placement.fontSize,
+          alternateCandidates: line.candidates,
         );
         newElements.add(el);
         recognizedBuffers.add(line.bestText);
@@ -1115,6 +1149,78 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('${res.engineName}: ${res.statusMessage}')),
     );
+  }
+
+  Future<void> _handleZoomWindowStrokesToText(List<StrokeModel> batch) async {
+    final page = _currentPage;
+    if (page == null || batch.isEmpty) return;
+
+    var res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+      strokes: batch,
+      paperType: page.paperType,
+      pageWidth: page.width,
+      pageHeight: page.height,
+    );
+    if (res.modelDownloadRequired && mounted) {
+      final downloaded = await _ensureDigitalInkModelDialog();
+      if (!downloaded || !mounted) return;
+      res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+        strokes: batch,
+        paperType: page.paperType,
+        pageWidth: page.width,
+        pageHeight: page.height,
+      );
+    }
+    if (!mounted) return;
+    if (!res.success || res.lines.isEmpty) {
+      _showBriefBanner(res.statusMessage);
+      return;
+    }
+
+    final cursor = _zoomTextCursor ??= ZoomTextCursorController(
+      paperType: page.paperType,
+      pageWidth: page.width,
+      pageHeight: page.height,
+      initialX: _zoomLensRect.left,
+      initialY: _zoomLensRect.top + 48,
+    );
+
+    final phrase = res.lines.map((l) => l.bestText).join(' ').trim();
+    if (phrase.isEmpty) return;
+    final candidates = res.lines.first.candidates;
+    final placed = cursor.placeWord(phrase);
+
+    final elId = _uuid.v4();
+    final el = PageElementModel(
+      id: elId,
+      type: PageElementType.textBox,
+      x: placed.origin.dx,
+      y: placed.origin.dy,
+      width: placed.width,
+      height: placed.height,
+      text: placed.text,
+      fontSize: placed.fontSize,
+      alternateCandidates: candidates,
+    );
+
+    _canvasKey.currentState?.applyHandwritingConversionWithUndo(
+      removeStrokeIds: const {},
+      addedElements: [el],
+    );
+
+    final mergedIndex = '${page.recognizedText} ${placed.text}'.trim();
+    final updated = page.copyWith(
+      recognizedText: mergedIndex,
+      elements: [...page.elements, el],
+    );
+    setState(() {
+      _pages[_currentPageIndex] = updated;
+      if (candidates.length > 1) {
+        _quickFixElementId = elId;
+        _quickFixCandidates = candidates;
+      }
+    });
+    _scheduleAutosave(updated);
   }
 
   void _applyQuickFixCandidate(String replacement) {
@@ -1839,10 +1945,27 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                                 accentColor: widget.settings.accent.color,
                                 magnification: _zoomWritingMagnification,
                                 autoAdvanceEnabled: _zoomWritingAutoAdvance,
+                                textModeEnabled: _zoomWritingTextMode,
                                 sharedLiveStrokeNotifier:
                                     _sharedLiveStrokeNotifier,
-                                onRegionChanged: (next) =>
-                                    setState(() => _zoomLensRect = next),
+                                onRegionChanged: (next) {
+                                  setState(() => _zoomLensRect = next);
+                                  _zoomTextCursor?.jumpTo(
+                                    Offset(next.left, next.top + next.height * 0.55),
+                                  );
+                                },
+                                onTextModeChanged: (enabled) {
+                                  setState(() => _zoomWritingTextMode = enabled);
+                                  final sc = widget.settingsController;
+                                  if (sc != null) {
+                                    sc.update(sc.settings
+                                        .copyWith(zoomWritingTextMode: enabled));
+                                  }
+                                },
+                                onConvertZoomStrokesToText:
+                                    _handleZoomWindowStrokesToText,
+                                onInsertSpace: () => _zoomTextCursor?.insertSpace(),
+                                onInsertNewLine: () => _zoomTextCursor?.newLine(),
                                 onMagnificationChanged: (mag) {
                                   setState(() => _zoomWritingMagnification = mag);
                                   final sc = widget.settingsController;
@@ -2278,6 +2401,59 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               tooltip: 'Lasso Selector',
               selected: _activeTool == CanvasTool.lasso,
               onTap: () => setState(() => _activeTool = CanvasTool.lasso),
+            ),
+            // One-Tap Screen-Region Select-to-Text Toggle
+            Tooltip(
+              message: 'Select Region to Convert Handwriting → Typed Font Text',
+              child: InkWell(
+                key: const ValueKey('select_to_text_toggle_btn'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() {
+                  _activeTool = _activeTool == CanvasTool.selectToText
+                      ? CanvasTool.pen
+                      : CanvasTool.selectToText;
+                }),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: _activeTool == CanvasTool.selectToText
+                        ? scheme.primaryContainer
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _activeTool == CanvasTool.selectToText
+                          ? scheme.primary
+                          : Colors.transparent,
+                      width: 1.3,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.document_scanner_outlined,
+                        size: 19,
+                        color: _activeTool == CanvasTool.selectToText
+                            ? scheme.primary
+                            : scheme.onSurface,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Ink→Text',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: _activeTool == CanvasTool.selectToText
+                              ? scheme.primary
+                              : scheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
             PopupMenuButton<ShapeType>(
               tooltip: 'Geometric Shapes',

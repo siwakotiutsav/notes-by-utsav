@@ -18,6 +18,7 @@ enum CanvasTool {
   strokeEraser,
   partialEraser,
   lasso,
+  selectToText,
   shape,
   textBox,
   stickyNote,
@@ -113,6 +114,30 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final void Function(String notebookId, int pageIndex)? onOpenInternalLink;
   final void Function(PageElementModel element)? onEditElement;
 
+  /// Pure, unit-testable helper capturing every stroke whose bounding box
+  /// overlaps or whose midpoint lies inside [region].
+  static Set<String> selectStrokesInRect(
+    List<StrokeModel> strokes,
+    Rect region,
+  ) {
+    final normalized = Rect.fromLTRB(
+      math.min(region.left, region.right),
+      math.min(region.top, region.bottom),
+      math.max(region.left, region.right),
+      math.max(region.top, region.bottom),
+    );
+    if (normalized.width < 4 && normalized.height < 4) return const {};
+    final ids = <String>{};
+    for (final s in strokes) {
+      if (s.points.isEmpty) continue;
+      final b = s.bounds;
+      if (normalized.contains(b.center) || normalized.overlaps(b)) {
+        ids.add(s.id);
+      }
+    }
+    return ids;
+  }
+
   @override
   State<HandwritingCanvasWidget> createState() =>
       HandwritingCanvasWidgetState();
@@ -133,6 +158,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   final ValueNotifier<StrokeModel?> _activeStrokeNotifier = ValueNotifier(null);
   final ValueNotifier<List<Offset>> _lassoPointsNotifier = ValueNotifier(const []);
   final ValueNotifier<Offset?> _stylusHoverPosNotifier = ValueNotifier(null);
+  final ValueNotifier<Rect?> _selectToTextRectNotifier = ValueNotifier(null);
+  Offset? _selectToTextStart;
+  Rect? _confirmedSelectToTextRect;
   bool _stylusHoverIsInverted = false;
 
   // Eraser tap-to-select vs. swipe-to-delete state for vector objects
@@ -198,6 +226,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     _activeStrokeNotifier.dispose();
     _lassoPointsNotifier.dispose();
     _stylusHoverPosNotifier.dispose();
+    _selectToTextRectNotifier.dispose();
     super.dispose();
   }
 
@@ -352,8 +381,11 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   void clearSelection() {
     _lassoPointsNotifier.value = const [];
+    _selectToTextRectNotifier.value = null;
+    _selectToTextStart = null;
     setState(() {
       _selectedStrokeIds = {};
+      _confirmedSelectToTextRect = null;
     });
   }
 
@@ -566,6 +598,14 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       setState(() => _selectedShapeId = null);
     }
 
+    if (widget.activeTool == CanvasTool.selectToText) {
+      _selectToTextStart = pos;
+      _confirmedSelectToTextRect = null;
+      _selectToTextRectNotifier.value = Rect.fromLTWH(pos.dx, pos.dy, 1, 1);
+      setState(() => _selectedStrokeIds = {});
+      return;
+    }
+
     if (widget.activeTool == CanvasTool.lasso) {
       final selBounds = _computeSelectionBounds();
       if (selBounds != null && selBounds.inflate(12).contains(pos)) {
@@ -701,6 +741,13 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       setState(() => _selectedShapeId = null);
     }
 
+    if (widget.activeTool == CanvasTool.selectToText &&
+        _selectToTextStart != null) {
+      _selectToTextRectNotifier.value =
+          Rect.fromPoints(_selectToTextStart!, pos);
+      return;
+    }
+
     if (widget.activeTool == CanvasTool.lasso) {
       if (_dragSelectionStart != null) {
         final delta = pos - _dragSelectionStart!;
@@ -816,6 +863,29 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       _eraserMoved = false;
       _eraserSnapshotRecorded = false;
       _eraserHitShapeOnDown = null;
+      return;
+    }
+
+    if (widget.activeTool == CanvasTool.selectToText) {
+      final box = _selectToTextRectNotifier.value;
+      _selectToTextStart = null;
+      if (box != null && (box.width > 8 || box.height > 8)) {
+        final selected =
+            HandwritingCanvasWidget.selectStrokesInRect(_strokes, box);
+        setState(() {
+          _selectedStrokeIds = selected;
+          _confirmedSelectToTextRect = selected.isNotEmpty ? box : null;
+        });
+        if (selected.isEmpty) {
+          _selectToTextRectNotifier.value = null;
+        }
+      } else {
+        _selectToTextRectNotifier.value = null;
+        setState(() {
+          _selectedStrokeIds = {};
+          _confirmedSelectToTextRect = null;
+        });
+      }
       return;
     }
 
@@ -1038,6 +1108,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                     _activeStrokeNotifier,
                     _lassoPointsNotifier,
                     _stylusHoverPosNotifier,
+                    _selectToTextRectNotifier,
                     if (widget.sharedLiveStrokeNotifier != null)
                       widget.sharedLiveStrokeNotifier!,
                   ]),
@@ -1048,20 +1119,25 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                           widget.sharedLiveStrokeNotifier?.value,
                       lassoPolygon: _lassoPointsNotifier.value,
                     ),
-                    foregroundPainter: _stylusHoverPosNotifier.value != null
-                        ? _StylusHoverRingPainter(
-                            position: _stylusHoverPosNotifier.value!,
-                            isEraser: _stylusHoverIsInverted ||
-                                widget.activeTool == CanvasTool.strokeEraser ||
-                                widget.activeTool == CanvasTool.partialEraser,
-                            penColor: widget.penColor,
-                            radius: (_stylusHoverIsInverted ||
-                                    widget.activeTool == CanvasTool.strokeEraser ||
-                                    widget.activeTool == CanvasTool.partialEraser)
-                                ? math.max(12.0, widget.penThickness * 2.5)
-                                : math.max(3.5, widget.penThickness * 0.6),
+                    foregroundPainter: _selectToTextRectNotifier.value != null
+                        ? _DashedSelectionBoxPainter(
+                            rect: _selectToTextRectNotifier.value!,
+                            color: widget.accentColor,
                           )
-                        : null,
+                        : (_stylusHoverPosNotifier.value != null
+                            ? _StylusHoverRingPainter(
+                                position: _stylusHoverPosNotifier.value!,
+                                isEraser: _stylusHoverIsInverted ||
+                                    widget.activeTool == CanvasTool.strokeEraser ||
+                                    widget.activeTool == CanvasTool.partialEraser,
+                                penColor: widget.penColor,
+                                radius: (_stylusHoverIsInverted ||
+                                        widget.activeTool == CanvasTool.strokeEraser ||
+                                        widget.activeTool == CanvasTool.partialEraser)
+                                    ? math.max(12.0, widget.penThickness * 2.5)
+                                    : math.max(3.5, widget.penThickness * 0.6),
+                              )
+                            : null),
                   ),
                 ),
               ),
@@ -1075,8 +1151,59 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
           // 6. Draggable & Rotatable On-Canvas Ruler
           if (widget.showRuler) _buildRulerOverlay(),
 
-          // 7. Floating Lasso Action Bar
-          if (selBounds != null && _selectedStrokeIds.isNotEmpty)
+          // 7. Floating Action Bar (Select-to-Text quick chip OR full Lasso Bar)
+          if (_confirmedSelectToTextRect != null && _selectedStrokeIds.isNotEmpty)
+            Positioned(
+              left: _confirmedSelectToTextRect!.left
+                  .clamp(8.0, math.max(8.0, widget.width - 260))
+                  .toDouble(),
+              top: (_confirmedSelectToTextRect!.top - 48)
+                  .clamp(8.0, math.max(8.0, widget.height - 52))
+                  .toDouble(),
+              child: Material(
+                key: const ValueKey('select_to_text_action_bar'),
+                elevation: 8,
+                borderRadius: BorderRadius.circular(18),
+                color: const Color(0xFF151A30),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton.icon(
+                        key: const ValueKey('select_to_text_convert_btn'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        icon: const Icon(Icons.text_fields_rounded, size: 16),
+                        label: const Text(
+                          'Convert to Text',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: () {
+                          final picked = _strokes
+                              .where((s) => _selectedStrokeIds.contains(s.id))
+                              .toList();
+                          clearSelection();
+                          widget.onConvertSelectionToText?.call(picked);
+                        },
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: Colors.white70,
+                        ),
+                        onPressed: clearSelection,
+                        child: const Text('Cancel', style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (selBounds != null && _selectedStrokeIds.isNotEmpty)
             Positioned(
               left: selBounds.left.clamp(8, math.max(8, widget.width - 360)),
               top: (selBounds.top - 54).clamp(8, math.max(8, widget.height - 56)),
@@ -1525,5 +1652,46 @@ class _StylusHoverRingPainter extends CustomPainter {
         oldDelegate.isEraser != isEraser ||
         oldDelegate.penColor != penColor ||
         oldDelegate.radius != radius;
+  }
+}
+
+/// Clean dashed bounding box drawn while using the Select-to-Text region tool.
+class _DashedSelectionBoxPainter extends CustomPainter {
+  const _DashedSelectionBoxPainter({
+    required this.rect,
+    required this.color,
+  });
+
+  final Rect rect;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = color.withValues(alpha: 0.10)
+        ..style = PaintingStyle.fill,
+    );
+    final borderPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8;
+    final path = Path()..addRect(rect);
+    const dashLen = 8.0;
+    const gapLen = 5.0;
+    for (final metric in path.computeMetrics()) {
+      double d = 0;
+      while (d < metric.length) {
+        final end = math.min(d + dashLen, metric.length);
+        canvas.drawPath(metric.extractPath(d, end), borderPaint);
+        d += dashLen + gapLen;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedSelectionBoxPainter oldDelegate) {
+    return oldDelegate.rect != rect || oldDelegate.color != color;
   }
 }

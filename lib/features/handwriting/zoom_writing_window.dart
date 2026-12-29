@@ -4,6 +4,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
+import '../math_ocr/recognition_service.dart';
 import 'canvas_widget.dart';
 import 'paper_painter.dart';
 import 'stroke_engine.dart';
@@ -135,7 +136,132 @@ class ZoomWritingRegionController {
   }
 }
 
-/// GoodNotes-inspired docked Zoom Writing Window (v1.1.1).
+/// Placement computed for a single word/phrase converted inside the Zoom Writing Window.
+class ZoomPlacedWord {
+  const ZoomPlacedWord({
+    required this.text,
+    required this.origin,
+    required this.width,
+    required this.height,
+    required this.fontSize,
+    required this.baselineY,
+  });
+
+  final String text;
+  final Offset origin;
+  final double width;
+  final double height;
+  final double fontSize;
+  final double baselineY;
+}
+
+/// Pure, unit-testable cursor & word-wrapping controller for progressive
+/// handwriting-to-text inside the Zoom Writing Window.
+///
+/// Places recognized words left-to-right on the page's typed text layer,
+/// snaps baselines to ruled notebook lines (`fontSize = lineHeight * 0.65`),
+/// and wraps cleanly to the next ruled line upon reaching the right margin.
+class ZoomTextCursorController {
+  ZoomTextCursorController({
+    required this.paperType,
+    required this.pageWidth,
+    required this.pageHeight,
+    this.leftMargin = 48.0,
+    this.rightMargin = 36.0,
+    double? initialX,
+    double? initialY,
+  }) {
+    final metrics = HandwritingLineLayoutEngine.computeRuledLineMetrics(
+      paperType,
+      pageWidth: pageWidth,
+      pageHeight: pageHeight,
+    );
+    isLined = metrics.isLined;
+    lineHeight = metrics.isLined ? metrics.lineHeight : 32.0;
+    firstLineY = metrics.isLined ? metrics.firstLineY : 96.0;
+    fontSize = metrics.isLined
+        ? (metrics.lineHeight * 0.65).clamp(11.0, 28.0).toDouble()
+        : 18.0;
+
+    cursorX = (initialX ?? leftMargin).clamp(leftMargin, pageWidth - rightMargin);
+    final rawY = initialY ?? (firstLineY + lineHeight * 2);
+    if (isLined) {
+      final lineIdx = math.max(0, ((rawY - firstLineY) / lineHeight).round());
+      baselineY = firstLineY + lineIdx * lineHeight;
+    } else {
+      baselineY = rawY;
+    }
+  }
+
+  final PaperType paperType;
+  final double pageWidth;
+  final double pageHeight;
+  final double leftMargin;
+  final double rightMargin;
+
+  late final bool isLined;
+  late final double lineHeight;
+  late final double firstLineY;
+  late final double fontSize;
+
+  late double cursorX;
+  late double baselineY;
+
+  double get _spaceWidth => fontSize * 0.42;
+
+  /// Places [rawText] at the active cursor, wrapping cleanly to the next ruled
+  /// line if it would overflow [pageWidth] - [rightMargin], and advances [cursorX].
+  ZoomPlacedWord placeWord(String rawText) {
+    final text = rawText.trim();
+    final estimatedW = math.max(fontSize * 1.4, text.length * fontSize * 0.56 + 12.0);
+    final maxRight = pageWidth - rightMargin;
+
+    if (cursorX > leftMargin && cursorX + estimatedW > maxRight) {
+      newLine();
+    }
+
+    final placedX = cursorX;
+    final textTopY = math.max(4.0, baselineY - fontSize * 1.12);
+    final placed = ZoomPlacedWord(
+      text: text,
+      origin: Offset(placedX, textTopY),
+      width: estimatedW.clamp(48.0, pageWidth - leftMargin - rightMargin),
+      height: (fontSize * 1.85).clamp(28.0, 72.0),
+      fontSize: fontSize,
+      baselineY: baselineY,
+    );
+
+    cursorX += estimatedW + _spaceWidth;
+    if (cursorX > maxRight) {
+      newLine();
+    }
+    return placed;
+  }
+
+  void insertSpace() {
+    cursorX += _spaceWidth * 1.6;
+    if (cursorX > pageWidth - rightMargin) {
+      newLine();
+    }
+  }
+
+  void newLine() {
+    cursorX = leftMargin;
+    baselineY = math.min(pageHeight - 24.0, baselineY + lineHeight);
+  }
+
+  void jumpTo(Offset pagePoint) {
+    cursorX = pagePoint.dx.clamp(leftMargin, pageWidth - rightMargin);
+    if (isLined) {
+      final lineIdx = math.max(0, ((pagePoint.dy - firstLineY) / lineHeight).round());
+      baselineY = firstLineY + lineIdx * lineHeight;
+    } else {
+      baselineY = pagePoint.dy.clamp(32.0, pageHeight - 24.0);
+    }
+  }
+}
+
+/// GoodNotes-inspired docked Zoom Writing Window (v2.2.1).
 ///
 /// Shares [sharedLiveStrokeNotifier] with the main page [HandwritingCanvasWidget]
 /// so every S Pen movement draws simultaneously in REAL TIME on both the magnified
@@ -156,10 +282,15 @@ class ZoomWritingWindow extends StatefulWidget {
     required this.accentColor,
     required this.magnification,
     required this.autoAdvanceEnabled,
+    this.textModeEnabled = false,
     this.sharedLiveStrokeNotifier,
     required this.onRegionChanged,
     required this.onMagnificationChanged,
     required this.onAutoAdvanceChanged,
+    this.onTextModeChanged,
+    this.onConvertZoomStrokesToText,
+    this.onInsertSpace,
+    this.onInsertNewLine,
     required this.onStrokeCommitted,
     required this.onStrokesErased,
     required this.onClose,
@@ -178,10 +309,16 @@ class ZoomWritingWindow extends StatefulWidget {
   final Color accentColor;
   final double magnification;
   final bool autoAdvanceEnabled;
+  final bool textModeEnabled;
   final ValueNotifier<StrokeModel?>? sharedLiveStrokeNotifier;
   final ValueChanged<Rect> onRegionChanged;
   final ValueChanged<double> onMagnificationChanged;
   final ValueChanged<bool> onAutoAdvanceChanged;
+  final ValueChanged<bool>? onTextModeChanged;
+  final Future<void> Function(List<StrokeModel> pendingStrokes)?
+      onConvertZoomStrokesToText;
+  final VoidCallback? onInsertSpace;
+  final VoidCallback? onInsertNewLine;
   final ValueChanged<StrokeModel> onStrokeCommitted;
   final ValueChanged<List<StrokeModel>> onStrokesErased;
   final VoidCallback onClose;
@@ -200,6 +337,9 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
   int? _activePointerId;
   bool _invertedEraser = false;
   Timer? _autoAdvanceTimer;
+  Timer? _textConvertTimer;
+  final List<StrokeModel> _pendingTextStrokes = [];
+  bool _convertingText = false;
 
   // Strict pointer-ID routing maps: stylus writes/erases, 1-finger touch does
   // nothing in stylus-only mode, 2-finger touch pans the magnified region.
@@ -237,11 +377,29 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
   @override
   void dispose() {
     _autoAdvanceTimer?.cancel();
+    _textConvertTimer?.cancel();
     if (_liveNotifier.value != null) {
       _liveNotifier.value = null;
     }
     _ownedLiveStrokeNotifier?.dispose();
     super.dispose();
+  }
+
+  Future<void> _flushPendingTextStrokes() async {
+    _textConvertTimer?.cancel();
+    if (_pendingTextStrokes.isEmpty || _convertingText) return;
+    final batch = List<StrokeModel>.from(_pendingTextStrokes);
+    setState(() {
+      _pendingTextStrokes.clear();
+      _convertingText = true;
+    });
+    try {
+      await widget.onConvertZoomStrokesToText?.call(batch);
+    } finally {
+      if (mounted) {
+        setState(() => _convertingText = false);
+      }
+    }
   }
 
   bool _isStylus(PointerEvent event) {
@@ -287,8 +445,9 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
     }
 
     if (!_isAllowedStylusOrDrawingInput(event) || _activePointerId != null) return;
-    // Never interrupt an active stroke with an earlier auto-advance timer.
+    // Never interrupt an active stroke with an earlier auto-advance or text-convert timer.
     _autoAdvanceTimer?.cancel();
+    _textConvertTimer?.cancel();
     _activePointerId = event.pointer;
     _invertedEraser = event.kind == PointerDeviceKind.invertedStylus;
 
@@ -411,6 +570,20 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
     final smoothed = finished.copyWith(
       points: StrokeEngine.smoothPoints(finished.points, widget.smoothing),
     );
+
+    if (widget.textModeEnabled && widget.onConvertZoomStrokesToText != null) {
+      // Text Mode: accumulate word/phrase strokes inside the zoom box and trigger
+      // offline ML Kit conversion after a 700ms pause (clearing strokes on insert).
+      setState(() => _pendingTextStrokes.add(smoothed));
+      _textConvertTimer?.cancel();
+      _textConvertTimer = Timer(const Duration(milliseconds: 700), () {
+        if (mounted && _activePointerId == null) {
+          _flushPendingTextStrokes();
+        }
+      });
+      return;
+    }
+
     widget.onStrokeCommitted(smoothed);
 
     // Only advance AFTER the stroke finishes cleanly and after a brief cursive pause.
@@ -536,6 +709,43 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
                         },
                       ),
                       const SizedBox(width: 6),
+                      // Ink vs. Text (Live Progressive Convert-to-Text) toggle
+                      FilterChip(
+                        key: const ValueKey('zoom_window_text_mode_toggle'),
+                        visualDensity: VisualDensity.compact,
+                        avatar: Icon(
+                          widget.textModeEnabled
+                              ? Icons.text_fields_rounded
+                              : Icons.draw_outlined,
+                          size: 15,
+                        ),
+                        label: Text(
+                          widget.textModeEnabled ? 'Text' : 'Ink',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        selected: widget.textModeEnabled,
+                        onSelected: (enabled) {
+                          if (!enabled && _pendingTextStrokes.isNotEmpty) {
+                            _flushPendingTextStrokes();
+                          }
+                          widget.onTextModeChanged?.call(enabled);
+                        },
+                      ),
+                      if (widget.textModeEnabled) ...[
+                        IconButton(
+                          tooltip: 'Convert & Insert Space',
+                          icon: const Icon(Icons.space_bar_rounded, size: 19),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            await _flushPendingTextStrokes();
+                            widget.onInsertSpace?.call();
+                          },
+                        ),
+                      ],
+                      const SizedBox(width: 4),
                       FilterChip(
                         visualDensity: VisualDensity.compact,
                         label: const Text('Auto-Advance',
@@ -557,7 +767,10 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
                         tooltip: 'Advance Forward',
                         icon: const Icon(Icons.chevron_right_rounded, size: 20),
                         visualDensity: VisualDensity.compact,
-                        onPressed: () {
+                        onPressed: () async {
+                          if (widget.textModeEnabled) {
+                            await _flushPendingTextStrokes();
+                          }
                           final next = _regionCtrl.advanceHorizontally();
                           widget.onRegionChanged(next);
                         },
@@ -566,7 +779,11 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
                         tooltip: 'Next Line (Carriage Return)',
                         icon: const Icon(Icons.keyboard_return_rounded, size: 19),
                         visualDensity: VisualDensity.compact,
-                        onPressed: () {
+                        onPressed: () async {
+                          if (widget.textModeEnabled) {
+                            await _flushPendingTextStrokes();
+                            widget.onInsertNewLine?.call();
+                          }
                           final next = _regionCtrl.moveToNextLine();
                           widget.onRegionChanged(next);
                         },
@@ -608,6 +825,7 @@ class _ZoomWritingWindowState extends State<ZoomWritingWindow> {
                                 scale: magScale,
                                 origin: origin,
                                 accentColor: widget.accentColor,
+                                pendingTextStrokes: _pendingTextStrokes,
                                 activeStroke: _liveNotifier.value,
                               ),
                             ),
@@ -679,6 +897,7 @@ class _MagnifiedRegionPainter extends CustomPainter {
     required this.scale,
     required this.origin,
     required this.accentColor,
+    this.pendingTextStrokes = const [],
     this.activeStroke,
   });
 
@@ -687,6 +906,7 @@ class _MagnifiedRegionPainter extends CustomPainter {
   final double scale;
   final Offset origin;
   final Color accentColor;
+  final List<StrokeModel> pendingTextStrokes;
   final StrokeModel? activeStroke;
 
   @override
@@ -711,9 +931,10 @@ class _MagnifiedRegionPainter extends CustomPainter {
 
     // Filter strokes to those intersecting the magnified region for 60fps performance
     final expanded = region.inflate(40);
-    final visibleStrokes = page.strokes
-        .where((s) => s.bounds.overlaps(expanded))
-        .toList(growable: false);
+    final visibleStrokes = [
+      ...page.strokes.where((s) => s.bounds.overlaps(expanded)),
+      ...pendingTextStrokes,
+    ];
 
     StrokeLayerPainter(
       strokes: visibleStrokes,
@@ -728,6 +949,7 @@ class _MagnifiedRegionPainter extends CustomPainter {
     return oldDelegate.page != page ||
         oldDelegate.region != region ||
         oldDelegate.scale != scale ||
+        oldDelegate.pendingTextStrokes.length != pendingTextStrokes.length ||
         oldDelegate.activeStroke != activeStroke;
   }
 }

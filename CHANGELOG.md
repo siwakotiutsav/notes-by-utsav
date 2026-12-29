@@ -2,6 +2,19 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [2.2.1] - 2026-12-29
+
+### Added
+- **Zoom Writing Window → Live Progressive Convert-to-Text**:
+  - Added an `Ink` / `Text` mode toggle directly inside the Zoom Writing Window toolbar (persisted across sessions).
+  - In `Text` mode, S Pen strokes are captured with strictly monotonic millisecond timestamps and converted offline via ML Kit Digital Ink after a ~700ms pause (or on **Space**, **Enter**, or **Advance Forward**).
+  - Recognized words are inserted progressively into the page's editable typed text layer (real font text, not raw ink), sized proportionally to the active template's `lineHeight` (`fontSize = lineHeight * 0.65`), snapped to ruled-line baselines, and wrapped cleanly to the next ruled line at the right margin.
+  - Clears converted strokes from the zoom window automatically, shows a dismissible **Alternatives** quick-fix chip bar with the top 2–3 ML Kit candidates, and supports 1-tap **Undo**.
+- **Select-to-Text Screen Region Toggle (`Ink→Text`)**:
+  - Added a dedicated `Ink→Text` toggle button in the main editor toolbar to draw a dashed selection box over any handwritten area on the page.
+  - Captures only ink strokes inside the selected region and shows a floating **"Convert to Text" / "Cancel"** bar right at the selection.
+  - Clusters selected strokes into lines, converts each line offline with ML Kit Digital Ink, replaces the handwritten strokes with editable, line-aligned font text boxes, stores the top 2–3 alternate candidates on each text box for 1-tap swapping or manual keyboard editing, and restores original ink in one tap via **Undo**.
+
 ## [2.2.0] - 2026-12-29
 
 ### Fixed

@@ -321,6 +321,7 @@ class AppSettings {
     this.sPenDoublePressAction = SPenDoublePressAction.togglePenEraser,
     this.zoomWritingMagnification = 2.5,
     this.zoomWritingAutoAdvance = true,
+    this.zoomWritingTextMode = false,
     this.googleDriveSyncEnabled = false,
     this.softKeyboardSuppressed = false,
     this.isZoomLocked = false,
@@ -360,6 +361,7 @@ class AppSettings {
   final SPenDoublePressAction sPenDoublePressAction;
   final double zoomWritingMagnification;
   final bool zoomWritingAutoAdvance;
+  final bool zoomWritingTextMode;
   final bool googleDriveSyncEnabled;
   final bool softKeyboardSuppressed;
   final bool isZoomLocked;
@@ -410,6 +412,7 @@ class AppSettings {
     SPenDoublePressAction? sPenDoublePressAction,
     double? zoomWritingMagnification,
     bool? zoomWritingAutoAdvance,
+    bool? zoomWritingTextMode,
     bool? googleDriveSyncEnabled,
     bool? softKeyboardSuppressed,
     bool? isZoomLocked,
@@ -454,6 +457,7 @@ class AppSettings {
           zoomWritingMagnification ?? this.zoomWritingMagnification,
       zoomWritingAutoAdvance:
           zoomWritingAutoAdvance ?? this.zoomWritingAutoAdvance,
+      zoomWritingTextMode: zoomWritingTextMode ?? this.zoomWritingTextMode,
       googleDriveSyncEnabled:
           googleDriveSyncEnabled ?? this.googleDriveSyncEnabled,
       softKeyboardSuppressed:
@@ -498,6 +502,7 @@ class AppSettings {
         'sPenDoublePressAction': sPenDoublePressAction.name,
         'zoomWritingMagnification': zoomWritingMagnification,
         'zoomWritingAutoAdvance': zoomWritingAutoAdvance,
+        'zoomWritingTextMode': zoomWritingTextMode,
         'googleDriveSyncEnabled': googleDriveSyncEnabled,
         'softKeyboardSuppressed': softKeyboardSuppressed,
         'isZoomLocked': isZoomLocked,
@@ -562,6 +567,7 @@ class AppSettings {
       zoomWritingMagnification:
           (json['zoomWritingMagnification'] as num?)?.toDouble() ?? 2.5,
       zoomWritingAutoAdvance: json['zoomWritingAutoAdvance'] as bool? ?? true,
+      zoomWritingTextMode: json['zoomWritingTextMode'] as bool? ?? false,
       googleDriveSyncEnabled: json['googleDriveSyncEnabled'] as bool? ?? false,
       softKeyboardSuppressed: json['softKeyboardSuppressed'] as bool? ?? false,
       isZoomLocked: json['isZoomLocked'] as bool? ?? false,
@@ -795,6 +801,7 @@ class PageElementModel {
     this.targetPageIndex,
     this.groupId,
     this.checklistItems = const [],
+    this.alternateCandidates = const [],
   });
 
   final String id;
@@ -819,6 +826,7 @@ class PageElementModel {
   final int? targetPageIndex;
   final String? groupId;
   final List<ChecklistItem> checklistItems;
+  final List<String> alternateCandidates;
 
   Rect get rect => Rect.fromLTWH(x, y, width, height);
 
@@ -845,6 +853,7 @@ class PageElementModel {
     int? targetPageIndex,
     String? groupId,
     List<ChecklistItem>? checklistItems,
+    List<String>? alternateCandidates,
   }) {
     return PageElementModel(
       id: id ?? this.id,
@@ -869,6 +878,7 @@ class PageElementModel {
       targetPageIndex: targetPageIndex ?? this.targetPageIndex,
       groupId: groupId ?? this.groupId,
       checklistItems: checklistItems ?? this.checklistItems,
+      alternateCandidates: alternateCandidates ?? this.alternateCandidates,
     );
   }
 
@@ -895,6 +905,7 @@ class PageElementModel {
         'targetPageIndex': targetPageIndex,
         'groupId': groupId,
         'checklistItems': checklistItems.map((e) => e.toJson()).toList(),
+        'alternateCandidates': alternateCandidates,
       };
 
   factory PageElementModel.fromJson(Map<String, dynamic> json) =>
@@ -924,6 +935,10 @@ class PageElementModel {
             .map((e) =>
                 ChecklistItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
+        alternateCandidates:
+            (json['alternateCandidates'] as List<dynamic>? ?? const [])
+                .map((e) => e.toString())
+                .toList(),
       );
 }
 
