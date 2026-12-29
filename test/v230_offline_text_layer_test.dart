@@ -184,7 +184,7 @@ void main() {
           find.byKey(const ValueKey('textbox_item_tb_1')),
           const Offset(75, 45),
         );
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
 
         expect(textBoxes.first.x, greaterThan(150));
         expect(textBoxes.first.y, greaterThan(145));
@@ -194,7 +194,7 @@ void main() {
         final resnapBtn = find.byKey(const ValueKey('textbox_resnap_btn'));
         expect(resnapBtn, findsOneWidget);
         await tester.tap(resnapBtn);
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
         expect(textBoxes.first.isLineAligned, isTrue);
 
         // 4. Undo steps back through re-snap -> drag -> conversion (restores s_target!).
@@ -203,7 +203,7 @@ void main() {
         canvasKey.currentState!.undo(); // undo drag
         await tester.pump();
         canvasKey.currentState!.undo(); // undo conversion
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
 
         expect(strokes.map((s) => s.id).toList(), equals(['s_target']));
         expect(textBoxes, isEmpty);
