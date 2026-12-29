@@ -81,7 +81,7 @@ void main() {
         const Rect.fromLTRB(100, 110, 240, 190),
       );
 
-      expect(picked.map((s) => s.id).toList(), equals(['stroke_inside']));
+      expect(picked, equals({'stroke_inside'}));
     });
 
     testWidgets(
