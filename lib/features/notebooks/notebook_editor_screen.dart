@@ -122,6 +122,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   String? _lastSnappedShapeId;
   Timer? _undoSnapTimer;
 
+  // Read-Only / View Mode lock (browse notes & PDFs without accidental marks)
+  bool _isReadOnlyMode = false;
+
   // Writing tool state
   CanvasTool _activeTool = CanvasTool.pen;
   late PenType _penType;
@@ -2192,8 +2195,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           selectedShapeType: _shapeType,
           lineStyle: _lineStyle,
           shapeFillColor: _shapeFillColor,
-          showRuler: _showRuler && index == _currentPageIndex,
+          showRuler: _showRuler && index == _currentPageIndex && !_isReadOnlyMode,
           snapToGrid: _snapToGrid,
+          readOnly: _isReadOnlyMode,
           isMultitouchNavigating: _isMultitouchNavigating,
           zoomLensRect:
               (_zoomWindowOpen && index == _currentPageIndex) ? _zoomLensRect : null,
@@ -2355,6 +2359,64 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               tooltip: 'Quick Toggle Pen ↔ Eraser (S Pen Double-Press Fallback)',
               selected: false,
               onTap: () => _handlePenEraserShortcut(fromHardwareButton: false),
+            ),
+            // Read-Only / View Mode Lock (browse notes & PDFs without accidental marks)
+            Tooltip(
+              message: _isReadOnlyMode
+                  ? 'Read-Only View Mode ON — Tap to resume writing'
+                  : 'Read-Only View Mode — Lock canvas to browse without accidental marks',
+              child: InkWell(
+                key: const ValueKey('read_only_mode_toggle_btn'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() {
+                  _isReadOnlyMode = !_isReadOnlyMode;
+                  if (_isReadOnlyMode) {
+                    _zoomWindowOpen = false;
+                    _canvasKey.currentState?.clearSelection();
+                  }
+                }),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: _isReadOnlyMode
+                        ? Colors.amber.withValues(alpha: 0.22)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _isReadOnlyMode
+                          ? Colors.amber.shade700
+                          : scheme.outline.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _isReadOnlyMode
+                            ? Icons.edit_off_rounded
+                            : Icons.menu_book_outlined,
+                        size: 18,
+                        color: _isReadOnlyMode
+                            ? Colors.amber.shade800
+                            : scheme.onSurface,
+                      ),
+                      if (_isReadOnlyMode) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          'Read-Only',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.amber.shade800,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
             ),
             // Quick Light / Dark Theme Toggle (persisted across restarts)
             if (widget.settingsController != null)

@@ -2,10 +2,111 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/material.dart' show Colors;
+import 'package:google_mlkit_digital_ink_recognition/google_mlkit_digital_ink_recognition.dart'
+    as ml_ink;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart'
     as ml_text;
 import '../../core/models/models.dart';
+
+/// Identifies which offline engine was chosen by the Hybrid Recognizer.
+enum ActiveRecognitionEngine {
+  digitalInk,
+  bundledLatinOcr,
+}
+
+/// Fast, 0 MB offline English OCR spellcheck & normalization pass.
+/// Fixes common 1-character OCR slips (`rn` -> `m`, `cl` -> `d`, `0` -> `O`,
+/// `1` -> `l`, `vv` -> `w`) when the corrected word matches a high-frequency
+/// English word, preserving original capitalization and surrounding punctuation.
+class OfflineOcrSpellchecker {
+  OfflineOcrSpellchecker._();
+
+  static const Set<String> _commonWords = {
+    'the', 'be', 'to', 'of', 'and', 'a', 'in', 'that', 'have', 'it', 'for',
+    'not', 'on', 'with', 'he', 'as', 'you', 'do', 'at', 'this', 'but', 'his',
+    'by', 'from', 'they', 'we', 'say', 'her', 'she', 'or', 'an', 'will', 'my',
+    'one', 'all', 'would', 'there', 'their', 'what', 'so', 'up', 'out', 'if',
+    'about', 'who', 'get', 'which', 'go', 'me', 'when', 'make', 'can', 'like',
+    'time', 'no', 'just', 'him', 'know', 'take', 'people', 'into', 'year',
+    'your', 'good', 'some', 'could', 'them', 'see', 'other', 'than', 'then',
+    'now', 'look', 'only', 'come', 'its', 'over', 'think', 'also', 'back',
+    'after', 'use', 'two', 'how', 'our', 'work', 'first', 'well', 'way',
+    'even', 'new', 'want', 'because', 'any', 'these', 'give', 'day', 'most',
+    'us', 'note', 'notes', 'meeting', 'summary', 'chapter', 'lecture', 'exam',
+    'study', 'project', 'review', 'plan', 'planner', 'today', 'tomorrow',
+    'morning', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday',
+    'saturday', 'sunday', 'week', 'month', 'date', 'title', 'topic', 'idea',
+    'ideas', 'todo', 'task', 'tasks', 'done', 'important', 'remember',
+    'formula', 'equation', 'math', 'physics', 'chemistry', 'biology',
+    'history', 'science', 'computer', 'code', 'system', 'design', 'model',
+    'data', 'class', 'hello', 'world', 'name', 'home', 'more', 'made',
+    'mode', 'modern', 'memory', 'method', 'problem', 'solution', 'answer',
+    'question', 'example', 'definition', 'theorem', 'proof', 'graph', 'line',
+    'point', 'circle', 'square', 'matrix', 'vector', 'energy', 'force',
+    'power', 'speed', 'velocity', 'mass', 'volume', 'number', 'total',
+    'email', 'phone', 'address', 'school', 'college', 'university', 'book',
+    'page', 'paper', 'pen', 'write', 'writing', 'read', 'reading', 'test',
+    'check', 'list', 'goal', 'goals', 'focus', 'daily', 'weekly', 'monthly',
+  };
+
+  static const List<(String, String)> _substitutions = [
+    ('rn', 'm'),
+    ('cl', 'd'),
+    ('vv', 'w'),
+    ('0', 'o'),
+    ('1', 'l'),
+    ('5', 's'),
+  ];
+
+  static String normalizeText(String input) {
+    if (input.trim().isEmpty) return input;
+    return input
+        .split(RegExp(r'(\s+)'))
+        .map((token) => _normalizeWord(token))
+        .join(' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static String _normalizeWord(String raw) {
+    final match = RegExp(r'^([^A-Za-z0-9]*)([A-Za-z0-9]+)([^A-Za-z0-9]*)$')
+        .firstMatch(raw);
+    if (match == null) return raw;
+    final prefix = match.group(1)!;
+    final core = match.group(2)!;
+    final suffix = match.group(3)!;
+
+    // Leave pure numbers (e.g., "2026", "100") untouched.
+    if (RegExp(r'^\d+$').hasMatch(core)) return raw;
+
+    final lower = core.toLowerCase();
+    if (_commonWords.contains(lower)) return raw;
+
+    for (final (from, to) in _substitutions) {
+      if (!lower.contains(from)) continue;
+      final candidate = lower.replaceAll(from, to);
+      if (_commonWords.contains(candidate)) {
+        final cased = _applyCase(core, candidate);
+        return '$prefix$cased$suffix';
+      }
+    }
+    return raw;
+  }
+
+  static String _applyCase(String original, String correctedLower) {
+    if (original.isEmpty) return correctedLower;
+    if (original == original.toUpperCase() && original.length > 1) {
+      return correctedLower.toUpperCase();
+    }
+    final first = original[0];
+    if (first == first.toUpperCase() && first != first.toLowerCase()) {
+      return correctedLower[0].toUpperCase() + correctedLower.substring(1);
+    }
+    return correctedLower;
+  }
+}
 
 class RecognitionResult {
   const RecognitionResult({
@@ -329,14 +430,120 @@ class HandwritingLineLayoutEngine {
   }
 }
 
-/// Zero-Download Bundled On-Device Handwriting-to-Text, Image-OCR, and
-/// Equation-to-LaTeX recognition (Android ML Kit Latin Text Recognition).
+/// Hybrid Offline Handwriting-to-Text Engine (v3.1.0):
+/// 1. Primary Engine: Google ML Kit Digital Ink (`en`) when downloaded in Settings.
+/// 2. Automatic Fallback: Bundled Android Latin ML Kit Text Recognition
+///    (`com.google.mlkit:text-recognition:16.0.1`) over a 2x normalized clean PNG.
 class HandwritingRecognitionService {
   HandwritingRecognitionService._();
 
+  static const String defaultLanguageCode = 'en';
+
+  /// Pure, unit-testable engine selector used by the Hybrid Recognizer.
+  static ActiveRecognitionEngine selectActiveEngine({
+    required bool isDigitalInkModelDownloaded,
+  }) {
+    return isDigitalInkModelDownloaded
+        ? ActiveRecognitionEngine.digitalInk
+        : ActiveRecognitionEngine.bundledLatinOcr;
+  }
+
+  static Future<bool> isLanguageModelDownloaded({
+    String languageCode = defaultLanguageCode,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final manager = ml_ink.DigitalInkRecognizerModelManager();
+      return await manager.isModelDownloaded(languageCode);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<({bool success, String? errorMessage})> downloadLanguageModel({
+    String languageCode = defaultLanguageCode,
+  }) async {
+    if (!Platform.isAndroid) {
+      return (
+        success: false,
+        errorMessage:
+            'On-device Digital Ink model download is only available on Android.',
+      );
+    }
+    try {
+      final manager = ml_ink.DigitalInkRecognizerModelManager();
+      final ok = await manager.downloadModel(
+        languageCode,
+        isWifiRequired: false,
+      );
+      if (!ok) {
+        return (
+          success: false,
+          errorMessage:
+              'Model download did not complete. Check your internet connection and try again.',
+        );
+      }
+      return (success: true, errorMessage: null);
+    } catch (e) {
+      return (
+        success: false,
+        errorMessage:
+            'Could not download offline handwriting model (device may be offline): $e',
+      );
+    }
+  }
+
+  static Future<({bool success, String? errorMessage})> deleteLanguageModel({
+    String languageCode = defaultLanguageCode,
+  }) async {
+    if (!Platform.isAndroid) {
+      return (
+        success: false,
+        errorMessage:
+            'On-device Digital Ink model management is only available on Android.',
+      );
+    }
+    try {
+      final manager = ml_ink.DigitalInkRecognizerModelManager();
+      final ok = await manager.deleteModel(languageCode);
+      if (!ok) {
+        return (
+          success: false,
+          errorMessage: 'Could not delete the offline handwriting model.',
+        );
+      }
+      return (success: true, errorMessage: null);
+    } catch (e) {
+      return (
+        success: false,
+        errorMessage: 'Failed to delete offline handwriting model: $e',
+      );
+    }
+  }
+
+  static ml_ink.Ink _buildMlKitInk(List<StrokeModel> strokes) {
+    final ink = ml_ink.Ink();
+    final normalized =
+        HandwritingLineLayoutEngine.normalizeMonotonicTimestamps(strokes);
+    for (final pts in normalized) {
+      final mlStroke = ml_ink.Stroke();
+      for (final pt in pts) {
+        mlStroke.points.add(ml_ink.StrokePoint(
+          x: pt.x,
+          y: pt.y,
+          t: pt.timestampMs,
+        ));
+      }
+      if (mlStroke.points.isNotEmpty) {
+        ink.strokes.add(mlStroke);
+      }
+    }
+    return ink;
+  }
+
   /// Renders ONLY the selected strokes onto a crisp off-screen high-resolution
-  /// PNG (pure white background, uniform padding, 2x scale, bold black ink,
-  /// zero template grid lines) for the bundled zero-download Latin ML Kit OCR.
+  /// PNG (pure white background, generous padding, 2x scale, normalized thicker
+  /// solid-black ink `4.5–6px`, zero template grid lines) for bundled OCR.
   static Future<
       ({
         Uint8List pngBytes,
@@ -346,7 +553,7 @@ class HandwritingRecognitionService {
       })?> renderStrokesToCleanPng(
     List<StrokeModel> strokes, {
     double scale = 2.0,
-    double padding = 28.0,
+    double padding = 32.0,
   }) async {
     final valid = strokes.where((s) => s.points.isNotEmpty).toList();
     if (valid.isEmpty) return null;
@@ -389,7 +596,7 @@ class HandwritingRecognitionService {
     for (final s in valid) {
       if (s.penType == PenType.highlighter) continue;
       final pts = s.points;
-      final strokeW = math.max(2.6, s.width * 1.15);
+      final strokeW = s.width.clamp(4.0, 6.0).toDouble();
       if (pts.length == 1) {
         canvas.drawCircle(
           pts.first.offset,
@@ -430,22 +637,24 @@ class HandwritingRecognitionService {
     }
   }
 
-  /// Zero-Download Bundled Offline Recognition Engine (v3.0.0):
-  /// Renders ONLY the selected raw ink strokes to a clean 2x off-screen PNG
-  /// (pure white background, solid black ink, zero template grid lines) and
-  /// runs the bundled Android Latin ML Kit Text Recognizer
-  /// (`com.google.mlkit:text-recognition:16.0.1`) with zero downloads required.
+  /// Hybrid Offline Recognition Engine (v3.1.0):
+  /// 1. Clusters strokes per line using `lineHeight`.
+  /// 2. Primary Engine: Uses ML Kit Digital Ink (`en`) when downloaded in Settings.
+  /// 3. Automatic Fallback: Uses bundled Latin ML Kit Text Recognizer over a
+  ///    per-line 2x normalized clean PNG (4–6px solid black ink, zero grid lines).
+  /// 4. Applies lightweight offline English spellcheck normalization.
   static Future<PageHandwritingConversionResult> recognizeLinesWithAlignment({
     required List<StrokeModel> strokes,
     required PaperType paperType,
     required double pageWidth,
     required double pageHeight,
+    String languageCode = defaultLanguageCode,
   }) async {
     if (strokes.isEmpty) {
       return const PageHandwritingConversionResult(
         success: false,
         lines: [],
-        engineName: 'Bundled ML Kit OCR',
+        engineName: 'Hybrid Offline OCR',
         statusMessage: 'Select or draw handwritten strokes first.',
       );
     }
@@ -454,7 +663,7 @@ class HandwritingRecognitionService {
       return const PageHandwritingConversionResult(
         success: false,
         lines: [],
-        engineName: 'Bundled ML Kit OCR (Android Only)',
+        engineName: 'Hybrid Offline OCR (Android Only)',
         statusMessage:
             'On-device handwriting recognition runs on Android devices. Original handwriting is preserved.',
       );
@@ -465,98 +674,117 @@ class HandwritingRecognitionService {
       pageWidth: pageWidth,
       pageHeight: pageHeight,
     );
+    final clusters = HandwritingLineLayoutEngine.clusterStrokesIntoLines(
+      strokes,
+      templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
+    );
 
-    // Bundled Zero-Download Engine: Off-screen 2x clean PNG -> Latin ML Kit
-    // TextRecognizer (extracts TextBlock/TextLine words, zero downloads!).
-    File? tempPng;
-    final textRecognizer =
-        ml_text.TextRecognizer(script: ml_text.TextRecognitionScript.latin);
-    try {
-      final rendered = await renderStrokesToCleanPng(strokes);
-      if (rendered == null) {
-        return const PageHandwritingConversionResult(
-          success: false,
-          lines: [],
-          engineName: 'Bundled ML Kit OCR',
-          statusMessage: 'Could not render selected strokes for recognition.',
-        );
-      }
+    final inkDownloaded = await isLanguageModelDownloaded(
+      languageCode: languageCode,
+    );
+    final chosenEngine = selectActiveEngine(
+      isDigitalInkModelDownloaded: inkDownloaded,
+    );
 
-      tempPng = File(
-        '${Directory.systemTemp.path}/nbu_ocr_${DateTime.now().microsecondsSinceEpoch}.png',
-      );
-      await tempPng.writeAsBytes(rendered.pngBytes, flush: true);
-
-      final inputImage = ml_text.InputImage.fromFilePath(tempPng.path);
-      final recognized = await textRecognizer.processImage(inputImage);
-
+    // 1. Primary Engine: ML Kit Digital Ink (en) when downloaded
+    if (chosenEngine == ActiveRecognitionEngine.digitalInk) {
+      final recognizer =
+          ml_ink.DigitalInkRecognizer(languageCode: languageCode);
       final recognizedLines = <LineRecognitionResult>[];
-      int lineIdx = 0;
-
-      for (final block in recognized.blocks) {
-        for (final line in block.lines) {
-          final text = line.text.trim();
-          if (text.isEmpty) continue;
-          final box = line.boundingBox;
-          final pageBounds = ui.Rect.fromLTRB(
-            rendered.sourceBounds.left +
-                (box.left / rendered.effectiveScale) -
-                rendered.padding,
-            rendered.sourceBounds.top +
-                (box.top / rendered.effectiveScale) -
-                rendered.padding,
-            rendered.sourceBounds.left +
-                (box.right / rendered.effectiveScale) -
-                rendered.padding,
-            rendered.sourceBounds.top +
-                (box.bottom / rendered.effectiveScale) -
-                rendered.padding,
-          );
+      try {
+        for (int i = 0; i < clusters.length; i++) {
+          final cluster = clusters[i];
+          final ink = _buildMlKitInk(cluster.strokes);
+          if (ink.strokes.isEmpty) continue;
+          final rawCandidates = await recognizer.recognize(ink);
+          final cleaned = rawCandidates
+              .map((c) => OfflineOcrSpellchecker.normalizeText(c.text.trim()))
+              .where((t) => t.isNotEmpty)
+              .toSet()
+              .take(3)
+              .toList();
+          if (cleaned.isEmpty) continue;
           final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
-            strokeBounds: pageBounds,
-            paperType: paperType,
-            pageWidth: pageWidth,
-            pageHeight: pageHeight,
-          );
-          recognizedLines.add(LineRecognitionResult(
-            lineIndex: lineIdx++,
-            strokes: strokes,
-            bounds: pageBounds,
-            candidates: [text],
-            placement: placement,
-          ));
-        }
-      }
-
-      // Fallback if ML Kit returned full text without individual line boxes.
-      if (recognizedLines.isEmpty && recognized.text.trim().isNotEmpty) {
-        final fallbackLines = recognized.text
-            .trim()
-            .split('\n')
-            .map((l) => l.trim())
-            .where((l) => l.isNotEmpty)
-            .toList();
-        final lineStep = metrics.isLined ? metrics.lineHeight : 32.0;
-        for (int i = 0; i < fallbackLines.length; i++) {
-          final b = ui.Rect.fromLTWH(
-            rendered.sourceBounds.left,
-            rendered.sourceBounds.top + i * lineStep,
-            rendered.sourceBounds.width,
-            lineStep,
-          );
-          final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
-            strokeBounds: b,
+            strokeBounds: cluster.bounds,
             paperType: paperType,
             pageWidth: pageWidth,
             pageHeight: pageHeight,
           );
           recognizedLines.add(LineRecognitionResult(
             lineIndex: i,
-            strokes: strokes,
-            bounds: b,
-            candidates: [fallbackLines[i]],
+            strokes: cluster.strokes,
+            bounds: cluster.bounds,
+            candidates: cleaned,
             placement: placement,
           ));
+        }
+        if (recognizedLines.isNotEmpty) {
+          return PageHandwritingConversionResult(
+            success: true,
+            lines: recognizedLines,
+            engineName: 'ML Kit Digital Ink (Offline)',
+            statusMessage:
+                'Converted ${recognizedLines.length} line(s) offline${metrics.isLined ? " and aligned to notebook lines" : ""}.',
+          );
+        }
+      } catch (e) {
+        if (kDebugMode) {
+          debugPrint('[MLKit/Hybrid] Digital Ink fallback to bundled OCR: $e');
+        }
+      } finally {
+        await recognizer.close();
+      }
+    }
+
+    // 2. Automatic Fallback: Bundled Latin ML Kit OCR per clustered line
+    final textRecognizer =
+        ml_text.TextRecognizer(script: ml_text.TextRecognitionScript.latin);
+    try {
+      final recognizedLines = <LineRecognitionResult>[];
+      for (int i = 0; i < clusters.length; i++) {
+        final cluster = clusters[i];
+        final rendered = await renderStrokesToCleanPng(cluster.strokes);
+        if (rendered == null) continue;
+        File? tempPng;
+        try {
+          tempPng = File(
+            '${Directory.systemTemp.path}/nbu_ocr_${DateTime.now().microsecondsSinceEpoch}_$i.png',
+          );
+          await tempPng.writeAsBytes(rendered.pngBytes, flush: true);
+          final recognized = await textRecognizer.processImage(
+            ml_text.InputImage.fromFilePath(tempPng.path),
+          );
+          final lineTexts = <String>[];
+          for (final block in recognized.blocks) {
+            for (final line in block.lines) {
+              final t = OfflineOcrSpellchecker.normalizeText(line.text.trim());
+              if (t.isNotEmpty) lineTexts.add(t);
+            }
+          }
+          final merged = lineTexts.isNotEmpty
+              ? lineTexts.join(' ')
+              : OfflineOcrSpellchecker.normalizeText(recognized.text.trim());
+          if (merged.isEmpty) continue;
+
+          final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
+            strokeBounds: cluster.bounds,
+            paperType: paperType,
+            pageWidth: pageWidth,
+            pageHeight: pageHeight,
+          );
+          recognizedLines.add(LineRecognitionResult(
+            lineIndex: i,
+            strokes: cluster.strokes,
+            bounds: cluster.bounds,
+            candidates: [merged],
+            placement: placement,
+          ));
+        } finally {
+          if (tempPng != null && await tempPng.exists()) {
+            try {
+              await tempPng.delete();
+            } catch (_) {}
+          }
         }
       }
 
@@ -566,15 +794,14 @@ class HandwritingRecognitionService {
           lines: [],
           engineName: 'Bundled ML Kit OCR (Offline)',
           statusMessage:
-              'Could not read clear text from the selected handwriting. Try writing slightly larger or selecting one line at a time.',
+              'Could not read clear text from the selected handwriting. Download the ~20 MB Digital Ink model in Settings for higher cursive accuracy.',
         );
       }
 
-      recognizedLines.sort((a, b) => a.bounds.top.compareTo(b.bounds.top));
       return PageHandwritingConversionResult(
         success: true,
         lines: recognizedLines,
-        engineName: 'Bundled ML Kit OCR (Zero-Download Offline)',
+        engineName: 'Bundled ML Kit OCR (Fallback Offline)',
         statusMessage:
             'Converted ${recognizedLines.length} line(s) offline${metrics.isLined ? " and aligned to notebook lines" : ""}.',
       );
@@ -587,11 +814,6 @@ class HandwritingRecognitionService {
       );
     } finally {
       await textRecognizer.close();
-      if (tempPng != null && await tempPng.exists()) {
-        try {
-          await tempPng.delete();
-        } catch (_) {}
-      }
     }
   }
 

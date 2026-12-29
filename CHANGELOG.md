@@ -2,6 +2,21 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [3.1.0] - 2026-12-29
+
+### Added & Improved
+- **Hybrid Handwriting-to-Text Engine (Digital Ink Primary + Bundled OCR Fallback)**:
+  - Uses ML Kit Digital Ink (`en`) with strictly monotonic millisecond timestamps whenever the ~20 MB offline model is downloaded in **Settings → Handwriting Recognition (Offline Model)** (`Not Downloaded` / `Downloading...` / `Ready Offline`, with `isWifiRequired: false`, Delete, and Re-download).
+  - Automatically falls back to the bundled Android Latin ML Kit Text Recognizer (`com.google.mlkit:text-recognition:16.0.1`) per clustered line over a 2× off-screen clean PNG (normalized 4–6px solid-black ink on pure white, zero grid lines) when Digital Ink is not downloaded.
+  - Added a fast 0 MB offline English spellcheck pass (`OfflineOcrSpellchecker`) fixing common 1-character OCR slips (`rn` → `m`, `cl` → `d`, `0` → `o`, `1` → `l`, `vv` → `w`) while preserving pure numbers and capitalization.
+- **"Beautify Ink" (Pure-Dart 0 MB Smoothing & Baseline Leveling)**:
+  - Added a **"Beautify Ink"** action right next to **"Convert to Text"** in the Lasso / Selection bar.
+  - Applies adaptive jitter smoothing, Catmull-Rom spline refinement, gentle baseline auto-leveling (within ±12°), and normalized entry/exit taper while keeping strokes 100% editable vector ink with single-tap **Undo**.
+- **Read-Only / View Mode Lock**:
+  - Added a compact **Read-Only** lock toggle in the editor toolbar to browse old notes and PDFs with pinch-to-zoom and panning without accidentally marking or editing strokes, shapes, or text boxes.
+- **Verified `.nbu` Backup Integrity**:
+  - Confirmed full `.nbu` archive export, SHA-256 verification, and restore preserve `textBoxes` (including `fontFamily`, `lineIndex`, `alternates`), `shapes`, `lineHeight`, and `firstLineY`.
+
 ## [3.0.0] - 2026-12-29
 
 ### Added & Upgraded

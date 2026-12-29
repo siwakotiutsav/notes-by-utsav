@@ -17,6 +17,7 @@ import '../auth/auth_service.dart';
 import '../backup/backup_service.dart';
 import '../drive/google_drive_client.dart';
 import '../drive/google_drive_sync_service.dart';
+import '../math_ocr/recognition_service.dart';
 import '../notebooks/notebook_repository.dart';
 import '../sync/cloud_sync_service.dart';
 import '../updates/github_update_service.dart';
@@ -65,6 +66,10 @@ class _SettingsViewState extends State<SettingsView> {
   String _updateStatusText = 'Ready to check GitHub Releases';
   bool _hasGitHubToken = false;
   StylusCapabilityInfo _stylusCap = StylusCapabilityInfo.unsupportedFallback;
+  bool _inkModelDownloaded = false;
+  bool _inkModelChecking = true;
+  bool _inkModelBusy = false;
+  String? _inkModelError;
 
   @override
   void initState() {
@@ -72,6 +77,85 @@ class _SettingsViewState extends State<SettingsView> {
     _calculateStorage();
     _loadUpdatePrefs();
     _loadStylusCapabilities();
+    _checkInkModelStatus();
+  }
+
+  Future<void> _checkInkModelStatus() async {
+    setState(() {
+      _inkModelChecking = true;
+      _inkModelError = null;
+    });
+    final downloaded =
+        await HandwritingRecognitionService.isLanguageModelDownloaded();
+    if (mounted) {
+      setState(() {
+        _inkModelDownloaded = downloaded;
+        _inkModelChecking = false;
+      });
+    }
+  }
+
+  Future<void> _downloadInkModel() async {
+    if (_inkModelBusy) return;
+    setState(() {
+      _inkModelBusy = true;
+      _inkModelError = null;
+    });
+    final res = await HandwritingRecognitionService.downloadLanguageModel();
+    if (!mounted) return;
+    final downloaded = res.success ||
+        await HandwritingRecognitionService.isLanguageModelDownloaded();
+    if (!mounted) return;
+    setState(() {
+      _inkModelBusy = false;
+      _inkModelDownloaded = downloaded;
+      _inkModelError =
+          res.success ? null : (res.errorMessage ?? 'Model download failed.');
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          res.success
+              ? 'English Digital Ink model downloaded and ready offline.'
+              : (_inkModelError ?? 'Could not download offline model.'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteInkModel({bool redownload = false}) async {
+    if (_inkModelBusy) return;
+    setState(() {
+      _inkModelBusy = true;
+      _inkModelError = null;
+    });
+    final del = await HandwritingRecognitionService.deleteLanguageModel();
+    if (!mounted) return;
+    if (!del.success) {
+      setState(() {
+        _inkModelBusy = false;
+        _inkModelError = del.errorMessage ?? 'Could not delete offline model.';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_inkModelError!)),
+      );
+      return;
+    }
+    setState(() {
+      _inkModelDownloaded = false;
+      _inkModelBusy = false;
+    });
+    if (redownload) {
+      await _downloadInkModel();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Digital Ink model deleted. Bundled Latin OCR fallback remains active.',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _loadStylusCapabilities() async {
@@ -828,10 +912,10 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             const SizedBox(height: 18),
 
-            // 3B. CONVERTED TEXT FONT & BUNDLED OFFLINE OCR
-            _sectionTitle('HANDWRITING-TO-TEXT & FONTS'),
+            // 3B. HANDWRITING RECOGNITION (OFFLINE MODEL) & BUNDLED FONTS
+            _sectionTitle('HANDWRITING RECOGNITION (OFFLINE MODEL)'),
             Card(
-              key: const ValueKey('settings_bundled_ocr_card'),
+              key: const ValueKey('settings_offline_ink_model_card'),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
@@ -840,31 +924,97 @@ class _SettingsViewState extends State<SettingsView> {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: CircleAvatar(
-                        backgroundColor: Colors.green.withValues(alpha: 0.16),
+                        backgroundColor: _inkModelDownloaded
+                            ? Colors.green.withValues(alpha: 0.16)
+                            : Theme.of(context).colorScheme.surfaceContainerHighest,
                         child: Icon(
-                          Icons.check_circle_rounded,
-                          color: Colors.green.shade700,
+                          _inkModelDownloaded
+                              ? Icons.check_circle_rounded
+                              : Icons.translate_rounded,
+                          color: _inkModelDownloaded ? Colors.green.shade700 : null,
                         ),
                       ),
                       title: const Text(
-                        'Zero-Download Offline OCR Ready',
+                        'Handwriting Recognition (Offline Model)',
                         style: TextStyle(fontWeight: FontWeight.w700),
                       ),
-                      subtitle: const Text(
-                        'Bundled Latin ML Kit recognition works immediately offline with zero extra model downloads.',
+                      subtitle: Text(
+                        _inkModelChecking
+                            ? 'Checking English (en) Digital Ink model status...'
+                            : _inkModelBusy
+                                ? 'Downloading English (en) Digital Ink model (~20 MB)...'
+                                : _inkModelDownloaded
+                                    ? 'Primary ML Kit Digital Ink (en) is installed for high-accuracy cursive recognition. Bundled Latin OCR is also ready as fallback.'
+                                    : 'Bundled Latin OCR works offline right now. Download the optional ~20 MB Digital Ink (en) model for highest S Pen cursive accuracy.',
                       ),
                       trailing: Chip(
-                        label: const Text(
-                          'Bundled',
-                          style: TextStyle(
+                        label: Text(
+                          _inkModelBusy
+                              ? 'Downloading...'
+                              : _inkModelDownloaded
+                                  ? 'Ready Offline'
+                                  : 'Not Downloaded',
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        backgroundColor: Colors.green.withValues(alpha: 0.14),
+                        backgroundColor: _inkModelDownloaded
+                            ? Colors.green.withValues(alpha: 0.14)
+                            : null,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    if (_inkModelBusy || _inkModelChecking) ...[
+                      const SizedBox(height: 8),
+                      const LinearProgressIndicator(),
+                      const SizedBox(height: 10),
+                    ],
+                    if (_inkModelError != null) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          _inkModelError!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        if (!_inkModelDownloaded)
+                          FilledButton.icon(
+                            key: const ValueKey('settings_download_ink_model_btn'),
+                            icon: const Icon(Icons.download_rounded),
+                            label: const Text('Download English Model (~20 MB)'),
+                            onPressed: (_inkModelBusy || _inkModelChecking)
+                                ? null
+                                : _downloadInkModel,
+                          )
+                        else ...[
+                          OutlinedButton.icon(
+                            key: const ValueKey('settings_redownload_ink_model_btn'),
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Re-download'),
+                            onPressed: _inkModelBusy
+                                ? null
+                                : () => _deleteInkModel(redownload: true),
+                          ),
+                          OutlinedButton.icon(
+                            key: const ValueKey('settings_delete_ink_model_btn'),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                            label: const Text('Delete'),
+                            onPressed: _inkModelBusy
+                                ? null
+                                : () => _deleteInkModel(redownload: false),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 14),
                     DropdownButtonFormField<String>(
                       key: const ValueKey('settings_conversion_font_dropdown'),
                       value: BundledConversionFonts.all

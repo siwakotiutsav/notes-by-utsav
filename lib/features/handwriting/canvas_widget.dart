@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
 import '../math_ocr/latex_math_view.dart';
 import '../math_ocr/recognition_service.dart';
+import 'ink_beautifier.dart';
 import 'paper_painter.dart';
 import 'shape_recognizer.dart';
 import 'stroke_engine.dart';
@@ -63,6 +64,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.backgroundWidget,
     this.showRuler = false,
     this.snapToGrid = false,
+    this.readOnly = false,
     this.isMultitouchNavigating = false,
     this.zoomLensRect,
     this.onZoomLensChanged,
@@ -103,6 +105,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final Widget? backgroundWidget;
   final bool showRuler;
   final bool snapToGrid;
+  final bool readOnly;
   final bool isMultitouchNavigating;
   final Rect? zoomLensRect;
   final ValueChanged<Rect>? onZoomLensChanged;
@@ -572,6 +575,23 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     widget.onChanged(_strokes, _elements);
   }
 
+  /// Applies pure-Dart "Beautify Ink" (Catmull-Rom smoothing, baseline leveling,
+  /// and stroke taper normalization) to the currently selected strokes with full
+  /// single-tap Undo support.
+  void beautifySelectedStrokes({Set<String>? overrideIds}) {
+    final targetIds = overrideIds ?? _selectedStrokeIds;
+    if (targetIds.isEmpty) return;
+    final picked = _strokes.where((s) => targetIds.contains(s.id)).toList();
+    if (picked.isEmpty) return;
+    final beautifiedList = InkBeautifier.beautifyStrokes(picked);
+    final byId = {for (final s in beautifiedList) s.id: s};
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
+    setState(() {
+      _strokes = _strokes.map((s) => byId[s.id] ?? s).toList();
+    });
+    widget.onChanged(_strokes, _elements);
+  }
+
   Rect? _computeSelectionBounds() {
     if (_selectedStrokeIds.isEmpty) return null;
     Rect? union;
@@ -628,6 +648,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerDown(PointerDownEvent event) {
+    if (widget.readOnly) return;
     if (_selectedTextBoxId != null) {
       setState(() => _selectedTextBoxId = null);
     }
@@ -1327,7 +1348,8 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
             ),
 
           // 8. Selected Editable Vector Shape Overlay (8 resize handles + rotation + style bar)
-          if (_selectedShapeId != null &&
+          if (!widget.readOnly &&
+              _selectedShapeId != null &&
               _shapes.any((s) => s.id == _selectedShapeId))
             SelectedVectorShapeOverlay(
               shape: _shapes.firstWhere((s) => s.id == _selectedShapeId),
@@ -1349,6 +1371,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   Widget _buildTextBoxItemWidget(TextBoxItem tb) {
     final isSelected = _selectedTextBoxId == tb.id;
     final ignoreForRegionSelect =
+        widget.readOnly ||
         widget.activeTool == CanvasTool.selectToText ||
         widget.activeTool == CanvasTool.lasso;
 
@@ -1591,9 +1614,10 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   Widget _buildElementWidget(PageElementModel el) {
-    final canInteract = widget.activeTool == CanvasTool.pan ||
-        widget.activeTool == CanvasTool.textBox ||
-        widget.activeTool == CanvasTool.stickyNote;
+    final canInteract = !widget.readOnly &&
+        (widget.activeTool == CanvasTool.pan ||
+            widget.activeTool == CanvasTool.textBox ||
+            widget.activeTool == CanvasTool.stickyNote);
 
     return Positioned(
       left: el.x,
@@ -1848,6 +1872,14 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                 () => _transformSelected(angle: math.pi / 12)),
             _lassoBtn(Icons.palette_outlined, 'Recolor Indigo',
                 () => _recolorSelected(widget.accentColor)),
+            IconButton(
+              key: const ValueKey('lasso_beautify_ink_btn'),
+              tooltip: 'Beautify Ink',
+              icon: const Icon(Icons.auto_fix_high_rounded,
+                  size: 18, color: Colors.amberAccent),
+              visualDensity: VisualDensity.compact,
+              onPressed: beautifySelectedStrokes,
+            ),
             if (widget.onConvertSelectionToText != null)
               _lassoBtn(Icons.text_fields_rounded, 'To Text',
                   () => widget.onConvertSelectionToText!(selectedStrokes)),
