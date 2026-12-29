@@ -252,10 +252,12 @@ class CanvasSnapshot {
     required this.strokes,
     required this.elements,
     this.shapes = const [],
+    this.textBoxes = const [],
   });
   final List<StrokeModel> strokes;
   final List<PageElementModel> elements;
   final List<VectorShapeModel> shapes;
+  final List<TextBoxItem> textBoxes;
 }
 
 class CanvasHistoryManager {
@@ -272,11 +274,13 @@ class CanvasHistoryManager {
     List<StrokeModel> strokes,
     List<PageElementModel> elements, [
     List<VectorShapeModel> shapes = const [],
+    List<TextBoxItem> textBoxes = const [],
   ]) {
     _undoStack.add(CanvasSnapshot(
       strokes: List<StrokeModel>.from(strokes),
       elements: List<PageElementModel>.from(elements),
       shapes: List<VectorShapeModel>.from(shapes),
+      textBoxes: List<TextBoxItem>.from(textBoxes),
     ));
     if (_undoStack.length > maxEntries) {
       _undoStack.removeAt(0);
@@ -288,12 +292,14 @@ class CanvasHistoryManager {
     List<StrokeModel> currentStrokes,
     List<PageElementModel> currentElements, [
     List<VectorShapeModel> currentShapes = const [],
+    List<TextBoxItem> currentTextBoxes = const [],
   ]) {
     if (_undoStack.isEmpty) return null;
     _redoStack.add(CanvasSnapshot(
       strokes: List<StrokeModel>.from(currentStrokes),
       elements: List<PageElementModel>.from(currentElements),
       shapes: List<VectorShapeModel>.from(currentShapes),
+      textBoxes: List<TextBoxItem>.from(currentTextBoxes),
     ));
     return _undoStack.removeLast();
   }
@@ -302,12 +308,14 @@ class CanvasHistoryManager {
     List<StrokeModel> currentStrokes,
     List<PageElementModel> currentElements, [
     List<VectorShapeModel> currentShapes = const [],
+    List<TextBoxItem> currentTextBoxes = const [],
   ]) {
     if (_redoStack.isEmpty) return null;
     _undoStack.add(CanvasSnapshot(
       strokes: List<StrokeModel>.from(currentStrokes),
       elements: List<PageElementModel>.from(currentElements),
       shapes: List<VectorShapeModel>.from(currentShapes),
+      textBoxes: List<TextBoxItem>.from(currentTextBoxes),
     ));
     return _redoStack.removeLast();
   }

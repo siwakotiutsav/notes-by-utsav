@@ -1325,6 +1325,79 @@ class VectorShapeModel {
   }
 }
 
+/// First-class, persistent, font-rendered editable text block created by
+/// offline ML Kit handwriting-to-text (Zoom Writing Window or Select-to-Text)
+/// or manual typing. Stored in `PageModel.textBoxes` (never flattened as ink).
+class TextBoxItem {
+  const TextBoxItem({
+    required this.id,
+    required this.text,
+    required this.x,
+    required this.y,
+    this.fontSize = 18.0,
+    this.color = 0xFF141721,
+    this.alternates = const [],
+    this.isLineAligned = true,
+  });
+
+  final String id;
+  final String text;
+  final double x;
+  final double y;
+  final double fontSize;
+  final int color;
+  final List<String> alternates;
+  final bool isLineAligned;
+
+  Color get textColor => Color(color);
+
+  TextBoxItem copyWith({
+    String? id,
+    String? text,
+    double? x,
+    double? y,
+    double? fontSize,
+    int? color,
+    List<String>? alternates,
+    bool? isLineAligned,
+  }) {
+    return TextBoxItem(
+      id: id ?? this.id,
+      text: text ?? this.text,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      fontSize: fontSize ?? this.fontSize,
+      color: color ?? this.color,
+      alternates: alternates ?? this.alternates,
+      isLineAligned: isLineAligned ?? this.isLineAligned,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'text': text,
+        'x': x,
+        'y': y,
+        'fontSize': fontSize,
+        'color': color,
+        'alternates': alternates,
+        'isLineAligned': isLineAligned,
+      };
+
+  factory TextBoxItem.fromJson(Map<String, dynamic> json) => TextBoxItem(
+        id: json['id'] as String? ?? '',
+        text: json['text'] as String? ?? '',
+        x: (json['x'] as num?)?.toDouble() ?? 0.0,
+        y: (json['y'] as num?)?.toDouble() ?? 0.0,
+        fontSize: (json['fontSize'] as num?)?.toDouble() ?? 18.0,
+        color: json['color'] as int? ?? 0xFF141721,
+        alternates: (json['alternates'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .toList(),
+        isLineAligned: json['isLineAligned'] as bool? ?? true,
+      );
+}
+
 class PageModel {
   const PageModel({
     required this.id,
@@ -1343,6 +1416,7 @@ class PageModel {
     this.strokes = const [],
     this.elements = const [],
     this.shapes = const [],
+    this.textBoxes = const [],
     this.recognizedText = '',
     this.isBookmarked = false,
     this.version = 1,
@@ -1364,6 +1438,7 @@ class PageModel {
   final List<StrokeModel> strokes;
   final List<PageElementModel> elements;
   final List<VectorShapeModel> shapes;
+  final List<TextBoxItem> textBoxes;
   final String recognizedText;
   final bool isBookmarked;
   final DateTime updatedAt;
@@ -1381,6 +1456,7 @@ class PageModel {
       'strokes': strokes.map((s) => s.toJson()).toList(),
       'elements': elements.map((e) => e.toJson()).toList(),
       'shapes': shapes.map((s) => s.toJson()).toList(),
+      'textBoxes': textBoxes.map((t) => t.toJson()).toList(),
       'recognizedText': recognizedText,
       'isBookmarked': isBookmarked,
     }));
@@ -1400,6 +1476,7 @@ class PageModel {
     List<StrokeModel>? strokes,
     List<PageElementModel>? elements,
     List<VectorShapeModel>? shapes,
+    List<TextBoxItem>? textBoxes,
     String? recognizedText,
     bool? isBookmarked,
     DateTime? updatedAt,
@@ -1422,6 +1499,7 @@ class PageModel {
       strokes: strokes ?? this.strokes,
       elements: elements ?? this.elements,
       shapes: shapes ?? this.shapes,
+      textBoxes: textBoxes ?? this.textBoxes,
       recognizedText: recognizedText ?? this.recognizedText,
       isBookmarked: isBookmarked ?? this.isBookmarked,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -1446,6 +1524,7 @@ class PageModel {
         'strokes_json': jsonEncode(strokes.map((s) => s.toJson()).toList()),
         'elements_json': jsonEncode(elements.map((e) => e.toJson()).toList()),
         'shapes_json': jsonEncode(shapes.map((s) => s.toJson()).toList()),
+        'text_boxes_json': jsonEncode(textBoxes.map((t) => t.toJson()).toList()),
         'recognized_text': recognizedText,
         'is_bookmarked': isBookmarked ? 1 : 0,
         'updated_at': updatedAt.toIso8601String(),
@@ -1460,6 +1539,8 @@ class PageModel {
         jsonDecode(m['elements_json'] as String? ?? '[]') as List<dynamic>;
     final shapesRaw =
         jsonDecode(m['shapes_json'] as String? ?? '[]') as List<dynamic>;
+    final textBoxesRaw =
+        jsonDecode(m['text_boxes_json'] as String? ?? '[]') as List<dynamic>;
     return PageModel(
       id: m['id'] as String,
       notebookId: m['notebook_id'] as String,
@@ -1483,6 +1564,9 @@ class PageModel {
       shapes: shapesRaw
           .map((e) =>
               VectorShapeModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      textBoxes: textBoxesRaw
+          .map((e) => TextBoxItem.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
       recognizedText: m['recognized_text'] as String? ?? '',
       isBookmarked: (m['is_bookmarked'] as int? ?? 0) == 1,

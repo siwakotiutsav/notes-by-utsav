@@ -349,9 +349,12 @@ class HandwritingRecognitionService {
     try {
       final manager = ml_ink.DigitalInkRecognizerModelManager();
       if (kDebugMode) {
-        debugPrint('[MLKit/DigitalInk] Downloading model "$languageCode"...');
+        debugPrint('[MLKit/DigitalInk] Downloading model "$languageCode" (isWifiRequired: false)...');
       }
-      final ok = await manager.downloadModel(languageCode);
+      final ok = await manager.downloadModel(
+        languageCode,
+        isWifiRequired: false,
+      );
       if (kDebugMode) {
         debugPrint('[MLKit/DigitalInk] Download "$languageCode" result=$ok');
       }
@@ -371,6 +374,33 @@ class HandwritingRecognitionService {
         success: false,
         errorMessage:
             'Could not download offline handwriting model (device may be offline): $e',
+      );
+    }
+  }
+
+  static Future<({bool success, String? errorMessage})> deleteLanguageModel({
+    String languageCode = defaultLanguageCode,
+  }) async {
+    if (!Platform.isAndroid) {
+      return (
+        success: false,
+        errorMessage: 'On-device Digital Ink model management is only available on Android.',
+      );
+    }
+    try {
+      final manager = ml_ink.DigitalInkRecognizerModelManager();
+      final ok = await manager.deleteModel(languageCode);
+      if (!ok) {
+        return (
+          success: false,
+          errorMessage: 'Could not delete the offline handwriting model.',
+        );
+      }
+      return (success: true, errorMessage: null);
+    } catch (e) {
+      return (
+        success: false,
+        errorMessage: 'Failed to delete offline handwriting model: $e',
       );
     }
   }

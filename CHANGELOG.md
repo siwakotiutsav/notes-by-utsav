@@ -2,6 +2,18 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [2.3.0] - 2026-12-29
+
+### Added
+- **Offline AI Model Management in Settings (Google ML Kit Digital Ink)**:
+  - Added a dedicated **"Handwriting Recognition (Offline Model)"** card in **Settings** showing live status for the English (`en`) model: **Download English Model (~20 MB)** (`isWifiRequired: false`), active progress indicator preventing duplicate taps, green **`Ready for offline use`** badge when installed, **Re-download** / **Delete** controls, and explicit error SnackBars (never failing silently).
+- **True Font Text Layer (`TextBoxItem`, SQLite Schema v4)**:
+  - Added first-class `TextBoxItem` (`id`, `text`, `x`, `y`, `fontSize`, `color`, `alternates`, `isLineAligned`) persisted in `PageModel.textBoxes` (`text_boxes_json`) across SQLite, Wi-Fi sync, and SAF folder sync.
+  - Rendered crisp font text above the page template and strokes so converted handwriting is always sharp at `100%–300%` zoom and never hidden behind backgrounds.
+  - **Auto-Align + Free Move/Edit/Swap**: Converted lines snap automatically to ruled lines (`fontSize = lineHeight * 0.65`) and can then be tapped to select, dragged freely anywhere on the page, double-tapped to edit with the keyboard, swapped with top 2–3 ML Kit alternate candidate chips, **Re-snapped to Line**, or deleted with full **Undo** support.
+- **Unified Conversion Flows**:
+  - Both **Zoom Writing Window** (live progressive `Ink` vs. `Text` mode with ~700ms pause + Space/Enter/Advance triggers) and **Select-to-Text** (`Ink→Text` dashed region box) now write directly into the persistent `TextBoxItem` layer with single-tap **Undo** restoring original ink strokes cleanly.
+
 ## [2.2.1] - 2026-12-29
 
 ### Added

@@ -11,7 +11,7 @@ class AppDatabase {
       : _factory = factory ?? databaseFactory,
         _customPath = customPath;
 
-  static const int currentSchemaVersion = 3;
+  static const int currentSchemaVersion = 4;
   static const String localOwnerUid = 'local';
   static const _uuid = Uuid();
 
@@ -53,6 +53,9 @@ class AppDatabase {
       if (version >= 3) {
         await _migrateV2ToV3(txn);
       }
+      if (version >= 4) {
+        await _migrateV3ToV4(txn);
+      }
     });
   }
 
@@ -64,6 +67,9 @@ class AppDatabase {
       if (oldVersion < 3 && newVersion >= 3) {
         await _migrateV2ToV3(txn);
       }
+      if (oldVersion < 4 && newVersion >= 4) {
+        await _migrateV3ToV4(txn);
+      }
     });
   }
 
@@ -73,6 +79,16 @@ class AppDatabase {
     if (!hasShapes) {
       await db.execute(
         "ALTER TABLE pages ADD COLUMN shapes_json TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+  }
+
+  static Future<void> _migrateV3ToV4(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(pages)');
+    final hasTextBoxes = cols.any((c) => c['name'] == 'text_boxes_json');
+    if (!hasTextBoxes) {
+      await db.execute(
+        "ALTER TABLE pages ADD COLUMN text_boxes_json TEXT NOT NULL DEFAULT '[]'",
       );
     }
   }

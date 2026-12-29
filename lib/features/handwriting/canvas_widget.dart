@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
 import '../math_ocr/latex_math_view.dart';
+import '../math_ocr/recognition_service.dart';
 import 'paper_painter.dart';
 import 'shape_recognizer.dart';
 import 'stroke_engine.dart';
@@ -44,6 +45,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
     required this.strokes,
     required this.elements,
     this.shapes = const [],
+    this.textBoxes = const [],
     required this.activeTool,
     required this.penType,
     required this.penColor,
@@ -67,6 +69,8 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.sharedLiveStrokeNotifier,
     required this.onChanged,
     this.onShapesChanged,
+    this.onTextBoxesChanged,
+    this.onEditTextBox,
     this.onShapeSnapped,
     this.onConvertSelectionToText,
     this.onConvertSelectionToMath,
@@ -81,6 +85,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final List<StrokeModel> strokes;
   final List<PageElementModel> elements;
   final List<VectorShapeModel> shapes;
+  final List<TextBoxItem> textBoxes;
   final CanvasTool activeTool;
   final PenType penType;
   final Color penColor;
@@ -105,6 +110,8 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final void Function(List<StrokeModel> strokes, List<PageElementModel> elements)
       onChanged;
   final ValueChanged<List<VectorShapeModel>>? onShapesChanged;
+  final ValueChanged<List<TextBoxItem>>? onTextBoxesChanged;
+  final ValueChanged<TextBoxItem>? onEditTextBox;
   final void Function(StrokeModel originalInk, VectorShapeModel snappedShape)?
       onShapeSnapped;
   final void Function(List<StrokeModel> selectedStrokes)?
@@ -150,7 +157,10 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   late List<StrokeModel> _strokes;
   late List<PageElementModel> _elements;
   late List<VectorShapeModel> _shapes;
+  late List<TextBoxItem> _textBoxes;
   String? _selectedShapeId;
+  String? _selectedTextBoxId;
+  bool _textBoxDragSnapshotRecorded = false;
   StrokeModel? _preSnapOriginalStroke;
   VectorShapeModel? _pendingSnappedShape;
 
@@ -201,6 +211,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     _strokes = List<StrokeModel>.from(widget.strokes);
     _elements = List<PageElementModel>.from(widget.elements);
     _shapes = List<VectorShapeModel>.from(widget.shapes);
+    _textBoxes = List<TextBoxItem>.from(widget.textBoxes);
   }
 
   @override
@@ -214,6 +225,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     }
     if (oldWidget.shapes != widget.shapes) {
       _shapes = List<VectorShapeModel>.from(widget.shapes);
+    }
+    if (oldWidget.textBoxes != widget.textBoxes) {
+      _textBoxes = List<TextBoxItem>.from(widget.textBoxes);
     }
     if (!oldWidget.isMultitouchNavigating && widget.isMultitouchNavigating) {
       cancelActiveTouchStroke();
@@ -248,7 +262,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   /// Adds an externally authored stroke (e.g., from the GoodNotes-style
   /// Zoom Writing Window) while preserving Undo/Redo history cleanly.
   void commitExternalStroke(StrokeModel stroke) {
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _strokes = [..._strokes, stroke];
     });
@@ -257,7 +271,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   /// Replaces strokes externally (e.g., erasing inside the Zoom Writing Window).
   void replaceStrokesExternally(List<StrokeModel> nextStrokes) {
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _strokes = List<StrokeModel>.from(nextStrokes);
     });
@@ -270,7 +284,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     required Set<String> removeStrokeIds,
     required List<PageElementModel> addedElements,
   }) {
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _strokes = _strokes.where((s) => !removeStrokeIds.contains(s.id)).toList();
       _elements = [..._elements, ...addedElements];
@@ -279,9 +293,77 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     widget.onChanged(_strokes, _elements);
   }
 
+  /// Replaces selected handwritten strokes with persistent, font-rendered
+  /// [TextBoxItem]s in a single atomic Undo step (used by both Zoom Writing
+  /// Window live conversion and Select-to-Text region conversion).
+  void applyTextBoxConversionWithUndo({
+    required Set<String> removeStrokeIds,
+    required List<TextBoxItem> addedTextBoxes,
+  }) {
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
+    setState(() {
+      _strokes = _strokes.where((s) => !removeStrokeIds.contains(s.id)).toList();
+      _textBoxes = [..._textBoxes, ...addedTextBoxes];
+      _selectedStrokeIds = {};
+      _confirmedSelectToTextRect = null;
+      _selectedTextBoxId =
+          addedTextBoxes.isNotEmpty ? addedTextBoxes.last.id : null;
+    });
+    widget.onChanged(_strokes, _elements);
+    widget.onTextBoxesChanged?.call(_textBoxes);
+  }
+
+  void _swapTextBoxAlternate(TextBoxItem tb, String replacement) {
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
+    setState(() {
+      _textBoxes = _textBoxes
+          .map((item) => item.id == tb.id ? item.copyWith(text: replacement) : item)
+          .toList();
+    });
+    widget.onTextBoxesChanged?.call(_textBoxes);
+  }
+
+  void _resnapTextBoxToLine(TextBoxItem tb) {
+    final approxBounds = Rect.fromLTWH(
+      tb.x,
+      tb.y,
+      math.max(48.0, tb.text.length * tb.fontSize * 0.56),
+      tb.fontSize * 1.12,
+    );
+    final snapped = HandwritingLineLayoutEngine.snapTextBlockToLine(
+      strokeBounds: approxBounds,
+      paperType: widget.paperType,
+      pageWidth: widget.width,
+      pageHeight: widget.height,
+      defaultFontSize: tb.fontSize,
+    );
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
+    setState(() {
+      _textBoxes = _textBoxes
+          .map((item) => item.id == tb.id
+              ? item.copyWith(
+                  y: snapped.origin.dy.clamp(4.0, widget.height - 28.0).toDouble(),
+                  fontSize: snapped.fontSize,
+                  isLineAligned: snapped.isSnappedToLine,
+                )
+              : item)
+          .toList();
+    });
+    widget.onTextBoxesChanged?.call(_textBoxes);
+  }
+
+  void _deleteTextBox(String id) {
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
+    setState(() {
+      _textBoxes = _textBoxes.where((t) => t.id != id).toList();
+      if (_selectedTextBoxId == id) _selectedTextBoxId = null;
+    });
+    widget.onTextBoxesChanged?.call(_textBoxes);
+  }
+
   /// Restores the exact original hand-drawn ink stroke when the user taps "Undo shape".
   void revertSnappedShapeToInk(String shapeId, StrokeModel originalInk) {
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _shapes = _shapes.where((s) => s.id != shapeId).toList();
       if (_selectedShapeId == shapeId) _selectedShapeId = null;
@@ -332,7 +414,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   void _deleteSelectedShape() {
     if (_selectedShapeId == null) return;
-    _history.record(_strokes, _elements, _shapes);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _shapes = _shapes.where((s) => s.id != _selectedShapeId).toList();
       _selectedShapeId = null;
@@ -350,33 +432,40 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   String? get selectedShapeId => _selectedShapeId;
+  String? get selectedTextBoxId => _selectedTextBoxId;
 
   void undo() {
-    final prev = _history.undo(_strokes, _elements, _shapes);
+    final prev = _history.undo(_strokes, _elements, _shapes, _textBoxes);
     if (prev == null) return;
     setState(() {
       _strokes = prev.strokes;
       _elements = prev.elements;
       _shapes = prev.shapes;
+      _textBoxes = prev.textBoxes;
       _selectedStrokeIds = {};
       _selectedShapeId = null;
+      _selectedTextBoxId = null;
     });
     widget.onChanged(_strokes, _elements);
     widget.onShapesChanged?.call(_shapes);
+    widget.onTextBoxesChanged?.call(_textBoxes);
   }
 
   void redo() {
-    final next = _history.redo(_strokes, _elements, _shapes);
+    final next = _history.redo(_strokes, _elements, _shapes, _textBoxes);
     if (next == null) return;
     setState(() {
       _strokes = next.strokes;
       _elements = next.elements;
       _shapes = next.shapes;
+      _textBoxes = next.textBoxes;
       _selectedStrokeIds = {};
       _selectedShapeId = null;
+      _selectedTextBoxId = null;
     });
     widget.onChanged(_strokes, _elements);
     widget.onShapesChanged?.call(_shapes);
+    widget.onTextBoxesChanged?.call(_textBoxes);
   }
 
   void clearSelection() {
@@ -391,7 +480,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   void pasteClipboard() {
     if (_clipboardStrokes.isEmpty) return;
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     final pasted = _clipboardStrokes
         .map((s) => StrokeEngine.translateStroke(s, 28, 28)
             .copyWith(id: _uuid.v4()))
@@ -417,7 +506,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     final picked =
         _strokes.where((s) => _selectedStrokeIds.contains(s.id)).toList();
     if (picked.isEmpty) return;
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     final copies = picked
         .map((s) => StrokeEngine.translateStroke(s, 24, 24)
             .copyWith(id: _uuid.v4()))
@@ -431,7 +520,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   void _deleteSelected() {
     if (_selectedStrokeIds.isEmpty) return;
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _strokes =
           _strokes.where((s) => !_selectedStrokeIds.contains(s.id)).toList();
@@ -443,7 +532,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   void _transformSelected({double scale = 1.0, double angle = 0.0}) {
     final bounds = _computeSelectionBounds();
     if (bounds == null) return;
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _strokes = _strokes.map((s) {
         if (!_selectedStrokeIds.contains(s.id)) return s;
@@ -460,7 +549,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   void _recolorSelected(Color color) {
     if (_selectedStrokeIds.isEmpty) return;
-    _history.record(_strokes, _elements);
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
       _strokes = _strokes.map((s) {
         if (!_selectedStrokeIds.contains(s.id)) return s;
@@ -526,6 +615,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _onPointerDown(PointerDownEvent event) {
+    if (_selectedTextBoxId != null) {
+      setState(() => _selectedTextBoxId = null);
+    }
     if (kDebugMode) {
       debugPrint(
         '[NotesByUtsav/Canvas] onPointerDown kind=${event.kind.name} '
@@ -573,7 +665,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       _eraserHitShapeOnDown = _hitTestShape(pos);
       // If tapping on a vector shape, defer action until we know whether it's a tap (select) or scrub (delete).
       if (_eraserHitShapeOnDown == null) {
-        _history.record(_strokes, _elements, _shapes);
+        _history.record(_strokes, _elements, _shapes, _textBoxes);
         _eraserSnapshotRecorded = true;
         _applyEraserAt(pos);
       }
@@ -609,7 +701,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     if (widget.activeTool == CanvasTool.lasso) {
       final selBounds = _computeSelectionBounds();
       if (selBounds != null && selBounds.inflate(12).contains(pos)) {
-        _history.record(_strokes, _elements);
+        _history.record(_strokes, _elements, _shapes, _textBoxes);
         _dragSelectionStart = pos;
       } else {
         setState(() {
@@ -622,7 +714,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
     if (widget.activeTool == CanvasTool.textBox ||
         widget.activeTool == CanvasTool.stickyNote) {
-      _history.record(_strokes, _elements);
+      _history.record(_strokes, _elements, _shapes, _textBoxes);
       final isSticky = widget.activeTool == CanvasTool.stickyNote;
       final el = PageElementModel(
         id: _uuid.v4(),
@@ -706,7 +798,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       }
       if (_eraserMoved) {
         if (!_eraserSnapshotRecorded) {
-          _history.record(_strokes, _elements, _shapes);
+          _history.record(_strokes, _elements, _shapes, _textBoxes);
           _eraserSnapshotRecorded = true;
         }
         // Scrubbing across a vector shape deletes it cleanly (with Undo!).
@@ -908,7 +1000,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
     final activeStroke = _activeStrokeNotifier.value;
     if (activeStroke != null) {
-      _history.record(_strokes, _elements);
+      _history.record(_strokes, _elements, _shapes, _textBoxes);
       final snappedObj = _pendingSnappedShape;
       final origInk = _preSnapOriginalStroke;
       _pendingSnappedShape = null;
@@ -1144,6 +1236,17 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
             ),
           ),
 
+          // 4b. True Font-Rendered Editable TextBox Layer (above template & strokes;
+          // freely selectable, draggable, editable, candidate-swappable, and re-snappable)
+          for (final tb in _textBoxes) _buildTextBoxItemWidget(tb),
+
+          // 4c. Floating Quick Action Bar for the selected TextBoxItem
+          if (_selectedTextBoxId != null &&
+              _textBoxes.any((t) => t.id == _selectedTextBoxId))
+            _buildSelectedTextBoxActionBar(
+              _textBoxes.firstWhere((t) => t.id == _selectedTextBoxId),
+            ),
+
           // 5. GoodNotes-style Zoom Writing Region Lens Box on Page
           if (widget.zoomLensRect != null)
             _buildZoomLensOverlay(widget.zoomLensRect!),
@@ -1226,6 +1329,155 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
               onDeselect: () => setState(() => _selectedShapeId = null),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildTextBoxItemWidget(TextBoxItem tb) {
+    final isSelected = _selectedTextBoxId == tb.id;
+    final ignoreForRegionSelect =
+        widget.activeTool == CanvasTool.selectToText ||
+        widget.activeTool == CanvasTool.lasso;
+
+    return Positioned(
+      left: tb.x,
+      top: tb.y,
+      child: IgnorePointer(
+        ignoring: ignoreForRegionSelect,
+        child: GestureDetector(
+          key: ValueKey('textbox_item_${tb.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _selectedTextBoxId = tb.id),
+          onDoubleTap: () {
+            setState(() => _selectedTextBoxId = tb.id);
+            widget.onEditTextBox?.call(tb);
+          },
+          onPanStart: (_) {
+            setState(() => _selectedTextBoxId = tb.id);
+            if (!_textBoxDragSnapshotRecorded) {
+              _history.record(_strokes, _elements, _shapes, _textBoxes);
+              _textBoxDragSnapshotRecorded = true;
+            }
+          },
+          onPanUpdate: (details) {
+            setState(() {
+              _textBoxes = _textBoxes.map((item) {
+                if (item.id != tb.id) return item;
+                return item.copyWith(
+                  x: (item.x + details.delta.dx)
+                      .clamp(4.0, math.max(4.0, widget.width - 36.0))
+                      .toDouble(),
+                  y: (item.y + details.delta.dy)
+                      .clamp(4.0, math.max(4.0, widget.height - 28.0))
+                      .toDouble(),
+                  isLineAligned: false,
+                );
+              }).toList();
+            });
+          },
+          onPanEnd: (_) {
+            _textBoxDragSnapshotRecorded = false;
+            widget.onTextBoxesChanged?.call(_textBoxes);
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? widget.accentColor.withValues(alpha: 0.08)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: isSelected ? widget.accentColor : Colors.transparent,
+                width: isSelected ? 1.4 : 0,
+              ),
+            ),
+            child: Text(
+              tb.text,
+              style: TextStyle(
+                fontSize: tb.fontSize,
+                height: 1.15,
+                color: tb.textColor,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectedTextBoxActionBar(TextBoxItem tb) {
+    final alts = tb.alternates
+        .where((c) => c.trim().isNotEmpty && c.trim() != tb.text.trim())
+        .take(3)
+        .toList();
+    final barTop = tb.y > 58
+        ? (tb.y - 46).clamp(6.0, math.max(6.0, widget.height - 52)).toDouble()
+        : (tb.y + tb.fontSize * 1.6 + 8)
+            .clamp(6.0, math.max(6.0, widget.height - 52))
+            .toDouble();
+    final barLeft = tb.x
+        .clamp(8.0, math.max(8.0, widget.width - 360.0))
+        .toDouble();
+
+    return Positioned(
+      left: barLeft,
+      top: barTop,
+      child: Material(
+        key: const ValueKey('textbox_action_bar'),
+        elevation: 8,
+        borderRadius: BorderRadius.circular(18),
+        color: const Color(0xFF151A30),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final alt in alts) ...[
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: Colors.white.withValues(alpha: 0.14),
+                  side: BorderSide.none,
+                  label: Text(
+                    alt,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                  onPressed: () => _swapTextBoxAlternate(tb, alt),
+                ),
+                const SizedBox(width: 4),
+              ],
+              IconButton(
+                key: const ValueKey('textbox_edit_btn'),
+                tooltip: 'Edit text',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.edit_outlined, size: 17, color: Colors.white),
+                onPressed: () => widget.onEditTextBox?.call(tb),
+              ),
+              IconButton(
+                key: const ValueKey('textbox_resnap_btn'),
+                tooltip: 'Re-snap to ruled line',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.format_align_left_rounded,
+                  size: 17,
+                  color: tb.isLineAligned ? Colors.greenAccent : Colors.white,
+                ),
+                onPressed: () => _resnapTextBoxToLine(tb),
+              ),
+              IconButton(
+                key: const ValueKey('textbox_delete_btn'),
+                tooltip: 'Delete text box',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  size: 17,
+                  color: Colors.redAccent,
+                ),
+                onPressed: () => _deleteTextBox(tb.id),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

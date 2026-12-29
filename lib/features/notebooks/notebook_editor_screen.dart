@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -1098,31 +1099,34 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
 
     if (!mounted) return;
     if (res.success && res.lines.isNotEmpty) {
-      final newElements = <PageElementModel>[];
+      final newTextBoxes = <TextBoxItem>[];
       final recognizedBuffers = <String>[];
       final convertedStrokeIds = strokes.map((s) => s.id).toSet();
 
       for (final line in res.lines) {
-        final elId = _uuid.v4();
-        final el = PageElementModel(
-          id: elId,
-          type: PageElementType.textBox,
-          x: line.placement.origin.dx.clamp(8.0, page.width - 140),
-          y: line.placement.origin.dy.clamp(4.0, page.height - 40),
-          width: (line.bounds.width + 64).clamp(160.0, page.width - 32),
-          height: (line.placement.fontSize * 1.9).clamp(32.0, 96.0),
+        final tbId = _uuid.v4();
+        final tb = TextBoxItem(
+          id: tbId,
           text: line.bestText,
+          x: line.placement.origin.dx
+              .clamp(8.0, math.max(8.0, page.width - 80.0))
+              .toDouble(),
+          y: line.placement.origin.dy
+              .clamp(4.0, math.max(4.0, page.height - 32.0))
+              .toDouble(),
           fontSize: line.placement.fontSize,
-          alternateCandidates: line.candidates,
+          color: _penColor.toARGB32(),
+          alternates: line.candidates,
+          isLineAligned: line.placement.isSnappedToLine,
         );
-        newElements.add(el);
+        newTextBoxes.add(tb);
         recognizedBuffers.add(line.bestText);
       }
 
       // Push single Undo entry so Undo restores the original ink strokes cleanly!
-      _canvasKey.currentState?.applyHandwritingConversionWithUndo(
+      _canvasKey.currentState?.applyTextBoxConversionWithUndo(
         removeStrokeIds: convertedStrokeIds,
-        addedElements: newElements,
+        addedTextBoxes: newTextBoxes,
       );
 
       final mergedIndex =
@@ -1131,13 +1135,12 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         recognizedText: mergedIndex,
         strokes:
             page.strokes.where((s) => !convertedStrokeIds.contains(s.id)).toList(),
-        elements: [...page.elements, ...newElements],
+        textBoxes: [...page.textBoxes, ...newTextBoxes],
       );
       setState(() {
         _pages[_currentPageIndex] = updated;
-        // Show Quick-Fix alternate candidates chip bar for the last converted line
         if (res.lines.last.candidates.length > 1) {
-          _quickFixElementId = newElements.last.id;
+          _quickFixElementId = newTextBoxes.last.id;
           _quickFixCandidates = res.lines.last.candidates;
         } else {
           _quickFixElementId = null;
@@ -1190,33 +1193,32 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     final candidates = res.lines.first.candidates;
     final placed = cursor.placeWord(phrase);
 
-    final elId = _uuid.v4();
-    final el = PageElementModel(
-      id: elId,
-      type: PageElementType.textBox,
+    final tbId = _uuid.v4();
+    final tb = TextBoxItem(
+      id: tbId,
+      text: placed.text,
       x: placed.origin.dx,
       y: placed.origin.dy,
-      width: placed.width,
-      height: placed.height,
-      text: placed.text,
       fontSize: placed.fontSize,
-      alternateCandidates: candidates,
+      color: _penColor.toARGB32(),
+      alternates: candidates,
+      isLineAligned: cursor.isLined,
     );
 
-    _canvasKey.currentState?.applyHandwritingConversionWithUndo(
+    _canvasKey.currentState?.applyTextBoxConversionWithUndo(
       removeStrokeIds: const {},
-      addedElements: [el],
+      addedTextBoxes: [tb],
     );
 
     final mergedIndex = '${page.recognizedText} ${placed.text}'.trim();
     final updated = page.copyWith(
       recognizedText: mergedIndex,
-      elements: [...page.elements, el],
+      textBoxes: [...page.textBoxes, tb],
     );
     setState(() {
       _pages[_currentPageIndex] = updated;
       if (candidates.length > 1) {
-        _quickFixElementId = elId;
+        _quickFixElementId = tbId;
         _quickFixCandidates = candidates;
       }
     });
@@ -1227,16 +1229,134 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     final page = _currentPage;
     final targetId = _quickFixElementId;
     if (page == null || targetId == null) return;
+    final nextTextBoxes = page.textBoxes
+        .map((t) => t.id == targetId ? t.copyWith(text: replacement) : t)
+        .toList();
     final nextElements = page.elements
         .map((e) => e.id == targetId ? e.copyWith(text: replacement) : e)
         .toList();
-    final updated = page.copyWith(elements: nextElements);
+    final updated = page.copyWith(
+      textBoxes: nextTextBoxes,
+      elements: nextElements,
+    );
     setState(() {
       _pages[_currentPageIndex] = updated;
       _quickFixElementId = null;
       _quickFixCandidates = const [];
     });
     _scheduleAutosave(updated);
+  }
+
+  Future<void> _openTextBoxEditor(TextBoxItem tb) async {
+    final page = _currentPage;
+    if (page == null) return;
+    final textCtrl = TextEditingController(text: tb.text);
+    double fontSize = tb.fontSize;
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Edit Converted Text'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (tb.alternates.length > 1) ...[
+                  const Text(
+                    'ML Kit Alternatives (tap to swap)',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final cand in tb.alternates)
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(cand),
+                          onPressed: () => setLocal(() => textCtrl.text = cand),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                Row(
+                  children: [
+                    Text('Font size: ${fontSize.round()}pt'),
+                    Expanded(
+                      child: Slider(
+                        value: fontSize.clamp(11.0, 36.0).toDouble(),
+                        min: 11,
+                        max: 36,
+                        onChanged: (v) => setLocal(() => fontSize = v),
+                      ),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: textCtrl,
+                  maxLines: 3,
+                  autofocus: !_softKeyboardSuppressed,
+                  keyboardType: _softKeyboardSuppressed
+                      ? TextInputType.none
+                      : TextInputType.multiline,
+                ),
+                if (_softKeyboardSuppressed) ...[
+                  const SizedBox(height: 8),
+                  ActionChip(
+                    avatar: const Icon(Icons.keyboard_outlined, size: 16),
+                    label: const Text(
+                      'Soft keyboard is suppressed — Tap to allow',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onPressed: () async {
+                      await _toggleSoftKeyboardSuppression();
+                      setLocal(() {});
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'delete'),
+              child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'save'),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (action == 'delete') {
+      final updated = page.copyWith(
+        textBoxes: page.textBoxes.where((t) => t.id != tb.id).toList(),
+      );
+      setState(() => _pages[_currentPageIndex] = updated);
+      _scheduleAutosave(updated);
+    } else if (action == 'save') {
+      final updated = page.copyWith(
+        textBoxes: page.textBoxes
+            .map((t) => t.id == tb.id
+                ? t.copyWith(text: textCtrl.text.trim(), fontSize: fontSize)
+                : t)
+            .toList(),
+      );
+      setState(() => _pages[_currentPageIndex] = updated);
+      _scheduleAutosave(updated);
+    }
   }
 
   void _handleShapeSnapped(StrokeModel originalInk, VectorShapeModel snapped) {
@@ -2117,6 +2237,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           strokes: pg.strokes,
           elements: pg.elements,
           shapes: pg.shapes,
+          textBoxes: pg.textBoxes,
           activeTool: _activeTool,
           penType: _penType,
           penColor: _penColor,
@@ -2147,6 +2268,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                 )
               : null,
           onEditElement: _openElementEditor,
+          onEditTextBox: _openTextBoxEditor,
           onConvertSelectionToText: _handleHandwritingToText,
           onConvertSelectionToMath: _handleHandwritingToMath,
           onOpenInternalLink: (nbId, pgIdx) {
@@ -2166,6 +2288,13 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
             _currentPageIndex = index;
             _scheduleAutosave(
               pg.copyWith(shapes: shapes),
+              pageIndex: index,
+            );
+          },
+          onTextBoxesChanged: (textBoxes) {
+            _currentPageIndex = index;
+            _scheduleAutosave(
+              pg.copyWith(textBoxes: textBoxes),
               pageIndex: index,
             );
           },
