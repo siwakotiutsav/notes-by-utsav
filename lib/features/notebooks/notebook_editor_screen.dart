@@ -1011,13 +1011,15 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       paperType: page.paperType,
       pageWidth: page.width,
       pageHeight: page.height,
+      coordinateSpace: page.coordinateSpace,
     );
 
     if (!mounted) return;
     if (res.success && res.lines.isNotEmpty) {
-      final defaultFont =
-          (widget.settingsController?.settings ?? widget.settings)
-              .defaultConversionFont;
+      final defaultFont = BundledConversionFonts.sanitize(
+        (widget.settingsController?.settings ?? widget.settings)
+            .defaultConversionFont,
+      );
       final newTextBoxes = <TextBoxItem>[];
       final recognizedBuffers = <String>[];
       final convertedStrokeIds = strokes.map((s) => s.id).toSet();
@@ -1028,10 +1030,10 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           id: tbId,
           text: line.bestText,
           x: line.placement.origin.dx
-              .clamp(8.0, math.max(8.0, page.width - 80.0))
+              .clamp(0.0, math.max(0.0, page.width - 24.0))
               .toDouble(),
           y: line.placement.origin.dy
-              .clamp(4.0, math.max(4.0, page.height - 32.0))
+              .clamp(4.0, math.max(4.0, page.height - 28.0))
               .toDouble(),
           fontSize: line.placement.fontSize,
           fontFamily: defaultFont,
@@ -1084,6 +1086,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       paperType: page.paperType,
       pageWidth: page.width,
       pageHeight: page.height,
+      coordinateSpace: page.coordinateSpace,
     );
     if (!mounted) return;
     if (!res.success || res.lines.isEmpty) {
@@ -1102,12 +1105,18 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     );
 
     final phrase = res.lines.map((l) => l.bestText).join(' ').trim();
-    if (phrase.isEmpty) return;
+    if (phrase.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No text recognized from zoom window strokes.')),
+      );
+      return;
+    }
     final candidates = res.lines.first.candidates;
     final placed = cursor.placeWord(phrase);
-    final defaultFont =
-        (widget.settingsController?.settings ?? widget.settings)
-            .defaultConversionFont;
+    final defaultFont = BundledConversionFonts.sanitize(
+      (widget.settingsController?.settings ?? widget.settings)
+          .defaultConversionFont,
+    );
 
     final tbId = _uuid.v4();
     final tb = TextBoxItem(
@@ -2198,6 +2207,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           showRuler: _showRuler && index == _currentPageIndex && !_isReadOnlyMode,
           snapToGrid: _snapToGrid,
           readOnly: _isReadOnlyMode,
+          coordinateSpace: pg.coordinateSpace,
           isMultitouchNavigating: _isMultitouchNavigating,
           zoomLensRect:
               (_zoomWindowOpen && index == _currentPageIndex) ? _zoomLensRect : null,

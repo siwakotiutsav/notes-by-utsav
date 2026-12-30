@@ -583,8 +583,9 @@ class AppSettings {
       syncFolderName: json['syncFolderName'] as String? ?? '',
       syncFolderProvider: json['syncFolderProvider'] as String? ?? '',
       wifiAutoSyncEnabled: json['wifiAutoSyncEnabled'] as bool? ?? true,
-      defaultConversionFont:
-          json['defaultConversionFont'] as String? ?? 'Inter',
+      defaultConversionFont: BundledConversionFonts.sanitize(
+        json['defaultConversionFont'] as String?,
+      ),
       settingsSchemaVersion: 2,
     );
   }
@@ -872,7 +873,9 @@ class PageElementModel {
       height: height ?? this.height,
       rotation: rotation ?? this.rotation,
       text: text ?? this.text,
-      fontFamily: fontFamily ?? this.fontFamily,
+      fontFamily: fontFamily != null
+          ? BundledConversionFonts.sanitize(fontFamily)
+          : BundledConversionFonts.sanitize(this.fontFamily),
       fontSize: fontSize ?? this.fontSize,
       colorValue: colorValue ?? this.colorValue,
       backgroundColorValue: backgroundColorValue ?? this.backgroundColorValue,
@@ -1347,13 +1350,25 @@ class BundledConversionFonts {
     (family: jetBrainsMono, label: 'JetBrains Mono (Code/Math)'),
   ];
 
+  static const Set<String> _validFamilies = {inter, patrickHand, jetBrainsMono};
+
+  /// Guarantees every converted `TextBoxItem` uses a bundled offline font,
+  /// defaulting safely to `'Inter'` if [family] is null, empty, or invalid.
+  static String sanitize(String? family) {
+    if (family != null && _validFamilies.contains(family)) {
+      return family;
+    }
+    return inter;
+  }
+
   static String nextFamily(String current) {
-    final idx = all.indexWhere((f) => f.family == current);
+    final safe = sanitize(current);
+    final idx = all.indexWhere((f) => f.family == safe);
     return all[(idx + 1) % all.length].family;
   }
 
   static String shortLabel(String family) {
-    switch (family) {
+    switch (sanitize(family)) {
       case patrickHand:
         return 'Patrick';
       case jetBrainsMono:
@@ -1362,6 +1377,25 @@ class BundledConversionFonts {
         return 'Inter';
     }
   }
+}
+
+/// Single source of truth for a page's logical coordinate grid so templates,
+/// ink strokes, vector shapes, and converted `TextBoxItem`s always share the
+/// exact same coordinate space across zoom/pan levels.
+class PageCoordinateSpace {
+  const PageCoordinateSpace({
+    required this.pageWidth,
+    required this.pageHeight,
+    required this.lineHeight,
+    required this.firstLineY,
+    required this.isLined,
+  });
+
+  final double pageWidth;
+  final double pageHeight;
+  final double lineHeight;
+  final double firstLineY;
+  final bool isLined;
 }
 
 /// First-class, persistent, font-rendered editable text block created by
@@ -1413,7 +1447,9 @@ class TextBoxItem {
       x: x ?? this.x,
       y: y ?? this.y,
       fontSize: fontSize ?? this.fontSize,
-      fontFamily: fontFamily ?? this.fontFamily,
+      fontFamily: fontFamily != null
+          ? BundledConversionFonts.sanitize(fontFamily)
+          : BundledConversionFonts.sanitize(this.fontFamily),
       color: color ?? this.color,
       alternates: alternates ?? this.alternates,
       isLineAligned: isLineAligned ?? this.isLineAligned,
@@ -1440,8 +1476,9 @@ class TextBoxItem {
         x: (json['x'] as num?)?.toDouble() ?? 0.0,
         y: (json['y'] as num?)?.toDouble() ?? 0.0,
         fontSize: (json['fontSize'] as num?)?.toDouble() ?? 18.0,
-        fontFamily:
-            json['fontFamily'] as String? ?? BundledConversionFonts.inter,
+        fontFamily: BundledConversionFonts.sanitize(
+          json['fontFamily'] as String?,
+        ),
         color: json['color'] as int? ?? 0xFF141721,
         alternates: (json['alternates'] as List<dynamic>? ?? const [])
             .map((e) => e.toString())
@@ -1546,6 +1583,21 @@ class PageModel {
   final DateTime updatedAt;
   final int version;
   final String checksum;
+
+  bool get isLinedPaper =>
+      paperType == PaperType.ruled ||
+      paperType == PaperType.wideRuled ||
+      paperType == PaperType.collegeRuled ||
+      paperType == PaperType.graph ||
+      paperType == PaperType.cornell;
+
+  PageCoordinateSpace get coordinateSpace => PageCoordinateSpace(
+        pageWidth: width,
+        pageHeight: height,
+        lineHeight: lineHeight,
+        firstLineY: firstLineY,
+        isLined: isLinedPaper,
+      );
 
   String computeContentChecksum() {
     return computeSha256(jsonEncode({

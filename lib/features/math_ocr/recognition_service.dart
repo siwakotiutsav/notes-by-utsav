@@ -647,17 +647,20 @@ class HandwritingRecognitionService {
     }
   }
 
-  /// Hybrid Offline Recognition Engine (v3.1.0):
-  /// 1. Clusters strokes per line using `lineHeight`.
-  /// 2. Primary Engine: Uses ML Kit Digital Ink (`en`) when downloaded in Settings.
-  /// 3. Automatic Fallback: Uses bundled Latin ML Kit Text Recognizer over a
+  /// Hybrid Offline Recognition Engine (v3.1.1):
+  /// 1. Uses [PageCoordinateSpace] as the single source of truth for page grid
+  ///    metrics and clusters strokes per line using `lineHeight`.
+  /// 2. Primary Engine: ML Kit Digital Ink (`en`) when downloaded in Settings.
+  /// 3. Automatic Fallback: Bundled Latin ML Kit Text Recognizer over a
   ///    per-line 2x normalized clean PNG (4–6px solid black ink, zero grid lines).
-  /// 4. Applies lightweight offline English spellcheck normalization.
+  /// 4. Applies lightweight offline English spellcheck normalization and logs
+  ///    debug diagnostics (never fails silently).
   static Future<PageHandwritingConversionResult> recognizeLinesWithAlignment({
     required List<StrokeModel> strokes,
     required PaperType paperType,
     required double pageWidth,
     required double pageHeight,
+    PageCoordinateSpace? coordinateSpace,
     String languageCode = defaultLanguageCode,
   }) async {
     if (strokes.isEmpty) {
@@ -667,6 +670,16 @@ class HandwritingRecognitionService {
         engineName: 'Hybrid Offline OCR',
         statusMessage: 'Select or draw handwritten strokes first.',
       );
+    }
+
+    final totalPoints =
+        strokes.fold<int>(0, (sum, s) => sum + s.points.length);
+    ui.Rect? totalBounds;
+    for (final s in strokes) {
+      if (s.points.isEmpty) continue;
+      totalBounds = totalBounds == null
+          ? s.bounds
+          : totalBounds.expandToInclude(s.bounds);
     }
 
     if (!Platform.isAndroid) {
@@ -679,11 +692,19 @@ class HandwritingRecognitionService {
       );
     }
 
-    final metrics = HandwritingLineLayoutEngine.computeRuledLineMetrics(
-      paperType,
-      pageWidth: pageWidth,
-      pageHeight: pageHeight,
-    );
+    final effectiveWidth = coordinateSpace?.pageWidth ?? pageWidth;
+    final effectiveHeight = coordinateSpace?.pageHeight ?? pageHeight;
+    final metrics = coordinateSpace != null
+        ? RuledLineMetrics(
+            isLined: coordinateSpace.isLined,
+            lineHeight: coordinateSpace.lineHeight,
+            firstLineY: coordinateSpace.firstLineY,
+          )
+        : HandwritingLineLayoutEngine.computeRuledLineMetrics(
+            paperType,
+            pageWidth: effectiveWidth,
+            pageHeight: effectiveHeight,
+          );
     final clusters = HandwritingLineLayoutEngine.clusterStrokesIntoLines(
       strokes,
       templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
@@ -695,6 +716,15 @@ class HandwritingRecognitionService {
     final chosenEngine = selectActiveEngine(
       isDigitalInkModelDownloaded: inkDownloaded,
     );
+
+    if (kDebugMode) {
+      debugPrint(
+        '[HandwritingRecognition] strokes=${strokes.length}, points=$totalPoints, '
+        'bounds=$totalBounds, lines=${clusters.length}, engine=${chosenEngine.name}, '
+        'grid=(isLined=${metrics.isLined}, lineH=${metrics.lineHeight.toStringAsFixed(1)}, '
+        'firstY=${metrics.firstLineY.toStringAsFixed(1)})',
+      );
+    }
 
     // 1. Primary Engine: ML Kit Digital Ink (en) when downloaded
     if (chosenEngine == ActiveRecognitionEngine.digitalInk) {
@@ -713,12 +743,19 @@ class HandwritingRecognitionService {
               .toSet()
               .take(3)
               .toList();
+          if (kDebugMode) {
+            debugPrint(
+              '[HandwritingRecognition/DigitalInk] line $i bounds=${cluster.bounds} -> $cleaned',
+            );
+          }
           if (cleaned.isEmpty) continue;
           final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
             strokeBounds: cluster.bounds,
             paperType: paperType,
-            pageWidth: pageWidth,
-            pageHeight: pageHeight,
+            pageWidth: effectiveWidth,
+            pageHeight: effectiveHeight,
+            overrideLineHeight: metrics.isLined ? metrics.lineHeight : null,
+            overrideFirstLineY: metrics.isLined ? metrics.firstLineY : null,
           );
           recognizedLines.add(LineRecognitionResult(
             lineIndex: i,
@@ -739,7 +776,7 @@ class HandwritingRecognitionService {
         }
       } catch (e) {
         if (kDebugMode) {
-          debugPrint('[MLKit/Hybrid] Digital Ink fallback to bundled OCR: $e');
+          debugPrint('[HandwritingRecognition/DigitalInk] Error (falling back to bundled OCR): $e');
         }
       } finally {
         await recognizer.close();
@@ -774,13 +811,20 @@ class HandwritingRecognitionService {
           final merged = lineTexts.isNotEmpty
               ? lineTexts.join(' ')
               : OfflineOcrSpellchecker.normalizeText(recognized.text.trim());
+          if (kDebugMode) {
+            debugPrint(
+              '[HandwritingRecognition/BundledOCR] line $i bounds=${cluster.bounds} -> "$merged"',
+            );
+          }
           if (merged.isEmpty) continue;
 
           final placement = HandwritingLineLayoutEngine.snapTextBlockToLine(
             strokeBounds: cluster.bounds,
             paperType: paperType,
-            pageWidth: pageWidth,
-            pageHeight: pageHeight,
+            pageWidth: effectiveWidth,
+            pageHeight: effectiveHeight,
+            overrideLineHeight: metrics.isLined ? metrics.lineHeight : null,
+            overrideFirstLineY: metrics.isLined ? metrics.firstLineY : null,
           );
           recognizedLines.add(LineRecognitionResult(
             lineIndex: i,
@@ -799,12 +843,15 @@ class HandwritingRecognitionService {
       }
 
       if (recognizedLines.isEmpty) {
+        if (kDebugMode) {
+          debugPrint('[HandwritingRecognition] No text recognized from ${strokes.length} strokes.');
+        }
         return const PageHandwritingConversionResult(
           success: false,
           lines: [],
           engineName: 'Bundled ML Kit OCR (Offline)',
           statusMessage:
-              'Could not read clear text from the selected handwriting. Download the ~20 MB Digital Ink model in Settings for higher cursive accuracy.',
+              'No text recognized from the selected handwriting. Original strokes were kept intact.',
         );
       }
 
@@ -816,11 +863,14 @@ class HandwritingRecognitionService {
             'Converted ${recognizedLines.length} line(s) offline${metrics.isLined ? " and aligned to notebook lines" : ""}.',
       );
     } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[HandwritingRecognition/BundledOCR] Exception: $e');
+      }
       return PageHandwritingConversionResult(
         success: false,
         lines: const [],
         engineName: 'Bundled ML Kit OCR',
-        statusMessage: 'Offline recognition failed: $e',
+        statusMessage: 'Offline recognition error: $e',
       );
     } finally {
       await textRecognizer.close();

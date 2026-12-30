@@ -2,6 +2,14 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [3.1.1] - 2026-12-29
+
+### Fixed & Stabilized
+- **Removed Custom S Pen Hover Dot / Ring**: Removed the custom Flutter `PointerHoverEvent` overlay, `MouseRegion`, and `_StylusHoverRingPainter` from the canvas so Samsung Galaxy Tab S10 FE's native Wacom EMR Air View cursor handles hovering cleanly with zero duplicate cursor artifacts.
+- **Locked `PageCoordinateSpace` Alignment**: Added `PageCoordinateSpace` (`pageWidth`, `pageHeight`, `lineHeight`, `firstLineY`, `isLined`) as the single source of truth shared between the page template, `HandwritingRecognitionService`, and `HandwritingCanvasWidget`, locking converted `TextBoxItem` placement to exact `lineBounds.left` and ruled-line `snappedY` inside the same zoom/pan transform.
+- **Stabilized Hybrid OCR & Diagnostics**: Added debug-mode diagnostic logs (`debugPrint` for stroke count, point count, bounds, active engine, and output/error) and guaranteed explicit SnackBar feedback with original ink preserved on empty/error recognition results across both Select-to-Text and Zoom Writing Window.
+- **Safe Offline Font Fallback**: Added `BundledConversionFonts.sanitize()` so missing, empty, or invalid `fontFamily` values in `TextBoxItem` or `AppSettings` always resolve cleanly to the bundled `'Inter'` font.
+
 ## [3.1.0] - 2026-12-29
 
 ### Added & Improved

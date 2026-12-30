@@ -65,6 +65,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.showRuler = false,
     this.snapToGrid = false,
     this.readOnly = false,
+    this.coordinateSpace,
     this.isMultitouchNavigating = false,
     this.zoomLensRect,
     this.onZoomLensChanged,
@@ -106,6 +107,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final bool showRuler;
   final bool snapToGrid;
   final bool readOnly;
+  final PageCoordinateSpace? coordinateSpace;
   final bool isMultitouchNavigating;
   final Rect? zoomLensRect;
   final ValueChanged<Rect>? onZoomLensChanged;
@@ -167,14 +169,12 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   StrokeModel? _preSnapOriginalStroke;
   VectorShapeModel? _pendingSnappedShape;
 
-  // Low-latency ValueNotifiers avoid rebuilding the widget tree during stylus move/hover.
+  // Low-latency ValueNotifiers avoid rebuilding the widget tree during stylus move.
   final ValueNotifier<StrokeModel?> _activeStrokeNotifier = ValueNotifier(null);
   final ValueNotifier<List<Offset>> _lassoPointsNotifier = ValueNotifier(const []);
-  final ValueNotifier<Offset?> _stylusHoverPosNotifier = ValueNotifier(null);
   final ValueNotifier<Rect?> _selectToTextRectNotifier = ValueNotifier(null);
   Offset? _selectToTextStart;
   Rect? _confirmedSelectToTextRect;
-  bool _stylusHoverIsInverted = false;
 
   // Eraser tap-to-select vs. swipe-to-delete state for vector objects
   Offset? _eraserDownPos;
@@ -242,7 +242,6 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     _holdTimer?.cancel();
     _activeStrokeNotifier.dispose();
     _lassoPointsNotifier.dispose();
-    _stylusHoverPosNotifier.dispose();
     _selectToTextRectNotifier.dispose();
     super.dispose();
   }
@@ -336,9 +335,13 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     final snapped = HandwritingLineLayoutEngine.snapTextBlockToLine(
       strokeBounds: approxBounds,
       paperType: widget.paperType,
-      pageWidth: widget.width,
-      pageHeight: widget.height,
+      pageWidth: widget.coordinateSpace?.pageWidth ?? widget.width,
+      pageHeight: widget.coordinateSpace?.pageHeight ?? widget.height,
       defaultFontSize: tb.fontSize,
+      overrideLineHeight:
+          (widget.coordinateSpace?.isLined ?? false) ? widget.coordinateSpace!.lineHeight : null,
+      overrideFirstLineY:
+          (widget.coordinateSpace?.isLined ?? false) ? widget.coordinateSpace!.firstLineY : null,
     );
     _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
@@ -678,11 +681,6 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       } else {
         return;
       }
-    }
-
-    // Hide hover preview ring immediately when stylus touches down.
-    if (_stylusHoverPosNotifier.value != null) {
-      _stylusHoverPosNotifier.value = null;
     }
 
     _activePointerId = event.pointer;
@@ -1205,66 +1203,38 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
               ),
             ),
 
-          // 4. Ultra-Low-Latency Active Stroke Layer + S Pen Hover Preview Ring
+          // 4. Ultra-Low-Latency Active Stroke Layer (native Wacom EMR Air View handles hovering)
           Positioned.fill(
-            child: MouseRegion(
-              onExit: (_) {
-                if (_stylusHoverPosNotifier.value != null) {
-                  _stylusHoverPosNotifier.value = null;
-                }
-              },
-              child: Listener(
-                behavior: (widget.palmRejectionStylusOnly ||
-                        widget.activeTool == CanvasTool.pan)
-                    ? HitTestBehavior.translucent
-                    : HitTestBehavior.opaque,
-                onPointerHover: (event) {
-                  if (_isStylus(event)) {
-                    _stylusHoverIsInverted =
-                        event.kind == PointerDeviceKind.invertedStylus;
-                    _stylusHoverPosNotifier.value = event.localPosition;
-                  }
-                },
-                onPointerDown: _onPointerDown,
-                onPointerMove: _onPointerMove,
-                onPointerUp: _onPointerUp,
-                onPointerCancel: _onPointerUp,
-                child: AnimatedBuilder(
-                  animation: Listenable.merge([
-                    _activeStrokeNotifier,
-                    _lassoPointsNotifier,
-                    _stylusHoverPosNotifier,
-                    _selectToTextRectNotifier,
-                    if (widget.sharedLiveStrokeNotifier != null)
-                      widget.sharedLiveStrokeNotifier!,
-                  ]),
-                  builder: (_, __) => CustomPaint(
-                    painter: StrokeLayerPainter(
-                      strokes: const [],
-                      activeStroke: _activeStrokeNotifier.value ??
-                          widget.sharedLiveStrokeNotifier?.value,
-                      lassoPolygon: _lassoPointsNotifier.value,
-                    ),
-                    foregroundPainter: _selectToTextRectNotifier.value != null
-                        ? _DashedSelectionBoxPainter(
-                            rect: _selectToTextRectNotifier.value!,
-                            color: widget.accentColor,
-                          )
-                        : (_stylusHoverPosNotifier.value != null
-                            ? _StylusHoverRingPainter(
-                                position: _stylusHoverPosNotifier.value!,
-                                isEraser: _stylusHoverIsInverted ||
-                                    widget.activeTool == CanvasTool.strokeEraser ||
-                                    widget.activeTool == CanvasTool.partialEraser,
-                                penColor: widget.penColor,
-                                radius: (_stylusHoverIsInverted ||
-                                        widget.activeTool == CanvasTool.strokeEraser ||
-                                        widget.activeTool == CanvasTool.partialEraser)
-                                    ? math.max(12.0, widget.penThickness * 2.5)
-                                    : math.max(3.5, widget.penThickness * 0.6),
-                              )
-                            : null),
+            child: Listener(
+              behavior: (widget.palmRejectionStylusOnly ||
+                      widget.activeTool == CanvasTool.pan)
+                  ? HitTestBehavior.translucent
+                  : HitTestBehavior.opaque,
+              onPointerDown: _onPointerDown,
+              onPointerMove: _onPointerMove,
+              onPointerUp: _onPointerUp,
+              onPointerCancel: _onPointerUp,
+              child: AnimatedBuilder(
+                animation: Listenable.merge([
+                  _activeStrokeNotifier,
+                  _lassoPointsNotifier,
+                  _selectToTextRectNotifier,
+                  if (widget.sharedLiveStrokeNotifier != null)
+                    widget.sharedLiveStrokeNotifier!,
+                ]),
+                builder: (_, __) => CustomPaint(
+                  painter: StrokeLayerPainter(
+                    strokes: const [],
+                    activeStroke: _activeStrokeNotifier.value ??
+                        widget.sharedLiveStrokeNotifier?.value,
+                    lassoPolygon: _lassoPointsNotifier.value,
                   ),
+                  foregroundPainter: _selectToTextRectNotifier.value != null
+                      ? _DashedSelectionBoxPainter(
+                          rect: _selectToTextRectNotifier.value!,
+                          color: widget.accentColor,
+                        )
+                      : null,
                 ),
               ),
             ),
@@ -1430,7 +1400,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
             child: Text(
               tb.text,
               style: TextStyle(
-                fontFamily: tb.fontFamily,
+                fontFamily: BundledConversionFonts.sanitize(tb.fontFamily),
                 fontSize: tb.fontSize,
                 height: 1.15,
                 color: tb.textColor,
@@ -1906,67 +1876,6 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       visualDensity: VisualDensity.compact,
       onPressed: onTap,
     );
-  }
-}
-
-/// Subtle, lightweight Wacom EMR S Pen hover preview ring scaled to active
-/// pen or eraser width. Hidden immediately on pointer exit or touch down.
-class _StylusHoverRingPainter extends CustomPainter {
-  const _StylusHoverRingPainter({
-    required this.position,
-    required this.isEraser,
-    required this.penColor,
-    required this.radius,
-  });
-
-  final Offset position;
-  final bool isEraser;
-  final Color penColor;
-  final double radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (isEraser) {
-      canvas.drawCircle(
-        position,
-        radius,
-        Paint()
-          ..color = const Color(0xFF94A3B8).withValues(alpha: 0.14)
-          ..style = PaintingStyle.fill,
-      );
-      canvas.drawCircle(
-        position,
-        radius,
-        Paint()
-          ..color = const Color(0xFF475569).withValues(alpha: 0.8)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4,
-      );
-    } else {
-      canvas.drawCircle(
-        position,
-        radius,
-        Paint()
-          ..color = penColor.withValues(alpha: 0.25)
-          ..style = PaintingStyle.fill,
-      );
-      canvas.drawCircle(
-        position,
-        radius,
-        Paint()
-          ..color = penColor.withValues(alpha: 0.78)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _StylusHoverRingPainter oldDelegate) {
-    return oldDelegate.position != position ||
-        oldDelegate.isEraser != isEraser ||
-        oldDelegate.penColor != penColor ||
-        oldDelegate.radius != radius;
   }
 }
 
