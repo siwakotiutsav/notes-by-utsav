@@ -2,6 +2,22 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [3.2.1] - 2026-12-29
+
+### Fixed (Handwriting-to-Text Repair)
+- **Android R8 / ProGuard ML Kit Keep Rules (`android/app/proguard-rules.pro`)**:
+  - Kept `com.google.firebase.components.ComponentRegistrar` constructors (`public <init>()`), `com.google_mlkit_commons.**`, `com.google.android.datatransport.**`, JNI `native <methods>`, and generic/annotation attributes so ML Kit Digital Ink model discovery, download, and recognition work reliably in minified release APKs.
+- **Google ML Kit Digital Ink Pipeline & Local Coordinate Normalization**:
+  - Added `NormalizedRecognitionInk` (`buildNormalizedRecognitionInk`) translating strokes into a clean local `WritingArea` with strictly monotonically increasing integer millisecond timestamps and `DigitalInkRecognitionContext(preContext, writingArea)` — without altering stored page stroke geometry.
+  - Added cached model availability checks, one-tap Digital Ink download prompt when missing (with Retry and explicit offline fallback option), and an injectable `HandwritingRecognitionBackend` seam for deterministic unit testing.
+- **Mode A (Live Auto-Text) Ordering & Deduplication Safeguards**:
+  - Added monotonic `generationId` invalidation on Undo/Redo, erasing, page switches, and toggling Auto-Text OFF so stale async recognition results can never overwrite newer writing, plus unchanged-stroke signature deduplication.
+- **Mode B (Lasso → Convert to Text) Preview, Edit & Confirm**:
+  - Added a preview/edit/confirm dialog showing recognized lines and alternate candidate chips before replacing selected handwriting, with Retry and guaranteed ink preservation on cancel or failure.
+- **Editable Text Completeness, PDF Export & Diagnostics**:
+  - Added `page.textBoxes` rendering to `PdfDocumentService.exportNotebookToPdfBytes` so converted handwritten text exports cleanly to PDF.
+  - Added Copy and Resize (`A-` / `A+`) buttons to the selected `TextBoxItem` toolbar, guarded mathematical expressions from spellcheck alteration, and added a privacy-safe **Settings → Diagnostics** log (`RecognitionDiagnosticsStore`).
+
 ## [3.2.0] - 2026-12-29
 
 ### Added & Improved

@@ -123,6 +123,72 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
+  Future<void> _openRecognitionDiagnosticsDialog() async {
+    final entries = RecognitionDiagnosticsStore.entries;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Handwriting Recognition Diagnostics'),
+        content: SizedBox(
+          width: 480,
+          height: 320,
+          child: entries.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No recognition attempts recorded in this session yet.\n'
+                    'Private note text is never logged.',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: entries.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final e = entries[i];
+                    final ts = e.timestamp.toLocal().toString().substring(11, 19);
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        e.success
+                            ? Icons.check_circle_outline
+                            : Icons.error_outline,
+                        color: e.success ? Colors.green : Colors.redAccent,
+                        size: 20,
+                      ),
+                      title: Text(
+                        '[$ts] ${e.engineName} (${e.durationMs}ms)',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        'lang=${e.languageCode} • model=${e.modelStatus} • '
+                        'strokes=${e.strokeCount} • pts=${e.pointCount} • '
+                        'status=${e.textInsertionStatus}'
+                        '${e.errorSummary != null ? "\nerror: ${e.errorSummary}" : ""}',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          if (entries.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                RecognitionDiagnosticsStore.clear();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Clear Log'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _deleteInkModel({bool redownload = false}) async {
     if (_inkModelBusy) return;
     setState(() {
@@ -1012,6 +1078,12 @@ class _SettingsViewState extends State<SettingsView> {
                                 : () => _deleteInkModel(redownload: false),
                           ),
                         ],
+                        TextButton.icon(
+                          key: const ValueKey('settings_recognition_diagnostics_btn'),
+                          icon: const Icon(Icons.bug_report_outlined, size: 18),
+                          label: const Text('Diagnostics'),
+                          onPressed: _openRecognitionDiagnosticsDialog,
+                        ),
                       ],
                     ),
                     const SizedBox(height: 14),

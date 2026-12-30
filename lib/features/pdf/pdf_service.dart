@@ -205,6 +205,19 @@ class PdfDocumentService {
                     top: el.y,
                     child: _buildPdfElement(el),
                   ),
+                // Converted & aligned font TextBoxItems (v2.3+ / v3.2+)
+                for (final tb in page.textBoxes)
+                  pw.Positioned(
+                    left: tb.x,
+                    top: tb.y,
+                    child: pw.Text(
+                      tb.text,
+                      style: pw.TextStyle(
+                        fontSize: tb.fontSize,
+                        color: PdfColor.fromInt(tb.color),
+                      ),
+                    ),
+                  ),
               ],
             );
           },

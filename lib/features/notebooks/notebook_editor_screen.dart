@@ -1000,8 +1000,95 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     }
   }
 
-  void _toggleAutoTextMode() {
+  Future<bool> _promptDownloadDigitalInkModelDialog() async {
+    final already =
+        await HandwritingRecognitionService.isLanguageModelDownloaded();
+    if (already) return true;
+    if (!mounted) return false;
+    bool downloading = false;
+    bool downloaded = false;
+    String? errorMsg;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Offline Handwriting Model (English)'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'ML Kit Digital Ink Recognition uses a ~20 MB on-device English '
+                'model for accurate S Pen handwriting conversion. Once downloaded, '
+                'it works 100% offline.',
+              ),
+              if (downloading) ...[
+                const SizedBox(height: 14),
+                const LinearProgressIndicator(),
+                const SizedBox(height: 8),
+                const Text('Downloading English Digital Ink model…'),
+              ],
+              if (errorMsg != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  errorMsg!,
+                  style: TextStyle(
+                    color: Theme.of(ctx).colorScheme.error,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: downloading ? null : () => Navigator.pop(ctx),
+              child: const Text('Use Offline Fallback'),
+            ),
+            FilledButton(
+              onPressed: downloading
+                  ? null
+                  : () async {
+                      setLocal(() {
+                        downloading = true;
+                        errorMsg = null;
+                      });
+                      final res = await HandwritingRecognitionService
+                          .downloadLanguageModel();
+                      if (res.success && ctx.mounted) {
+                        downloaded = true;
+                        Navigator.pop(ctx);
+                      } else if (ctx.mounted) {
+                        setLocal(() {
+                          downloading = false;
+                          errorMsg = res.errorMessage ??
+                              'Download failed. Check internet connection and retry.';
+                        });
+                      }
+                    },
+              child: Text(errorMsg != null ? 'Retry Download' : 'Download (~20 MB)'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return downloaded;
+  }
+
+  Future<void> _toggleAutoTextMode() async {
     final next = !_autoTextMode;
+    if (next) {
+      final hasModel =
+          await HandwritingRecognitionService.isLanguageModelDownloaded();
+      if (!hasModel && mounted) {
+        await _promptDownloadDigitalInkModelDialog();
+      }
+      if (!mounted) return;
+    } else {
+      _canvasKey.currentState?.invalidateAutoTextInFlight();
+    }
     setState(() {
       _autoTextMode = next;
       if (next) {
@@ -1022,10 +1109,14 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
     );
   }
 
-  Future<void> _handleAutoTextWord(List<StrokeModel> wordStrokes) async {
+  Future<void> _handleAutoTextWord(
+    List<StrokeModel> wordStrokes,
+    int generationId,
+  ) async {
     final page = _currentPage;
     if (page == null || wordStrokes.isEmpty) return;
     final pageIdx = _currentPageIndex;
+    final pageId = page.id;
 
     final res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
       strokes: wordStrokes,
@@ -1034,15 +1125,33 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       pageHeight: page.height,
       coordinateSpace: page.coordinateSpace,
       singleWordMode: true,
+      preContext: page.recognizedText.length > 40
+          ? page.recognizedText.substring(page.recognizedText.length - 40)
+          : page.recognizedText,
     );
 
     if (!mounted) return;
+
+    // Discard stale recognition results if page changed, Undo ran, or Auto-Text turned off.
+    if (!_autoTextMode ||
+        _currentPageIndex != pageIdx ||
+        _currentPage?.id != pageId ||
+        !(_canvasKey.currentState?.isAutoTextGenerationValid(generationId) ??
+            false)) {
+      return;
+    }
+
     if (!res.success || res.lines.isEmpty) {
-      // Never fail silently: keep original handwritten strokes intact on page.
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 3),
           content: Text('${res.engineName}: ${res.statusMessage}'),
+          action: res.modelDownloadRequired
+              ? SnackBarAction(
+                  label: 'Download Model',
+                  onPressed: _promptDownloadDigitalInkModelDialog,
+                )
+              : null,
         ),
       );
       return;
@@ -1052,15 +1161,21 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         pageIdx < _pages.length ? _pages[pageIdx] : _currentPage;
     if (currentPage == null) return;
 
+    // Ensure at least one of the original strokes is still present (not erased while in-flight).
+    final wordStrokeIds = wordStrokes.map((s) => s.id).toSet();
+    final stillPresent =
+        currentPage.strokes.any((s) => wordStrokeIds.contains(s.id));
+    if (!stillPresent) return;
+
     final defaultFont = BundledConversionFonts.sanitize(
       (widget.settingsController?.settings ?? widget.settings)
           .defaultConversionFont,
     );
-    final wordStrokeIds = wordStrokes.map((s) => s.id).toSet();
     final newTextBoxes = <TextBoxItem>[];
     final recognizedBuffers = <String>[];
 
     for (final line in res.lines) {
+      if (line.bestText.trim().isEmpty) continue;
       final tb = TextBoxItem(
         id: _uuid.v4(),
         text: line.bestText,
@@ -1080,6 +1195,8 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       newTextBoxes.add(tb);
       recognizedBuffers.add(line.bestText);
     }
+
+    if (newTextBoxes.isEmpty) return;
 
     // Atomic swap: removes ONLY this word's strokes (leaving any new next-word
     // strokes untouched) and pushes a single Undo step.
@@ -1119,74 +1236,186 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       return;
     }
 
-    final res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+    var res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
       strokes: strokes,
       paperType: page.paperType,
       pageWidth: page.width,
       pageHeight: page.height,
       coordinateSpace: page.coordinateSpace,
+      promptDownloadIfMissing: true,
     );
 
-    if (!mounted) return;
-    if (res.success && res.lines.isNotEmpty) {
-      final defaultFont = BundledConversionFonts.sanitize(
-        (widget.settingsController?.settings ?? widget.settings)
-            .defaultConversionFont,
+    if (res.modelDownloadRequired && mounted) {
+      await _promptDownloadDigitalInkModelDialog();
+      if (!mounted) return;
+      res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+        strokes: strokes,
+        paperType: page.paperType,
+        pageWidth: page.width,
+        pageHeight: page.height,
+        coordinateSpace: page.coordinateSpace,
+        promptDownloadIfMissing: false,
       );
-      final newTextBoxes = <TextBoxItem>[];
-      final recognizedBuffers = <String>[];
-      final convertedStrokeIds = strokes.map((s) => s.id).toSet();
-
-      for (final line in res.lines) {
-        final tbId = _uuid.v4();
-        final tb = TextBoxItem(
-          id: tbId,
-          text: line.bestText,
-          x: line.placement.origin.dx
-              .clamp(0.0, math.max(0.0, page.width - 24.0))
-              .toDouble(),
-          y: line.placement.origin.dy
-              .clamp(4.0, math.max(4.0, page.height - 28.0))
-              .toDouble(),
-          fontSize: line.placement.fontSize,
-          fontFamily: defaultFont,
-          color: _penColor.toARGB32(),
-          alternates: line.candidates,
-          isLineAligned: line.placement.isSnappedToLine,
-          lineIndex: line.placement.lineIndex,
-        );
-        newTextBoxes.add(tb);
-        recognizedBuffers.add(line.bestText);
-      }
-
-      // Push single Undo entry so Undo restores the original ink strokes cleanly!
-      _canvasKey.currentState?.applyTextBoxConversionWithUndo(
-        removeStrokeIds: convertedStrokeIds,
-        addedTextBoxes: newTextBoxes,
-      );
-
-      final mergedIndex =
-          '${page.recognizedText}\n${recognizedBuffers.join('\n')}'.trim();
-      final updated = page.copyWith(
-        recognizedText: mergedIndex,
-        strokes:
-            page.strokes.where((s) => !convertedStrokeIds.contains(s.id)).toList(),
-        textBoxes: [...page.textBoxes, ...newTextBoxes],
-      );
-      setState(() {
-        _pages[_currentPageIndex] = updated;
-        if (res.lines.last.candidates.length > 1) {
-          _quickFixElementId = newTextBoxes.last.id;
-          _quickFixCandidates = res.lines.last.candidates;
-        } else {
-          _quickFixElementId = null;
-          _quickFixCandidates = const [];
-        }
-      });
-      _scheduleAutosave(updated);
     }
+
+    if (!mounted) return;
+    if (!res.success || res.lines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${res.engineName}: ${res.statusMessage}'),
+          action: SnackBarAction(
+            label: 'Retry',
+            onPressed: () => _handleHandwritingToText(strokes),
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Mode B: Preview, Edit & Confirm before replacing original handwriting.
+    final lineControllers = res.lines
+        .map((l) => TextEditingController(text: l.bestText))
+        .toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Convert Handwriting to Text'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Recognized by ${res.engineName}. Review or edit before replacing the selected handwriting:',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  for (int i = 0; i < res.lines.length; i++) ...[
+                    TextField(
+                      key: ValueKey('preview_line_field_$i'),
+                      controller: lineControllers[i],
+                      decoration: InputDecoration(
+                        labelText: res.lines.length == 1
+                            ? 'Recognized Text'
+                            : 'Line ${i + 1}',
+                      ),
+                    ),
+                    if (res.lines[i].candidates.length > 1) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final cand in res.lines[i].candidates)
+                            ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(cand),
+                              onPressed: () =>
+                                  setLocal(() => lineControllers[i].text = cand),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('confirm_convert_to_text_btn'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Replace with Text'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final editedTexts = lineControllers.map((c) => c.text.trim()).toList();
+    for (final c in lineControllers) {
+      c.dispose();
+    }
+
+    if (confirmed != true || !mounted) return;
+
+    final defaultFont = BundledConversionFonts.sanitize(
+      (widget.settingsController?.settings ?? widget.settings)
+          .defaultConversionFont,
+    );
+    final newTextBoxes = <TextBoxItem>[];
+    final recognizedBuffers = <String>[];
+    final convertedStrokeIds = strokes.map((s) => s.id).toSet();
+
+    for (int i = 0; i < res.lines.length; i++) {
+      final text = editedTexts[i];
+      if (text.isEmpty) continue;
+      final line = res.lines[i];
+      final tb = TextBoxItem(
+        id: _uuid.v4(),
+        text: text,
+        x: line.placement.origin.dx
+            .clamp(0.0, math.max(0.0, page.width - 24.0))
+            .toDouble(),
+        y: line.placement.origin.dy
+            .clamp(4.0, math.max(4.0, page.height - 28.0))
+            .toDouble(),
+        fontSize: line.placement.fontSize,
+        fontFamily: defaultFont,
+        color: _penColor.toARGB32(),
+        alternates: line.candidates,
+        isLineAligned: line.placement.isSnappedToLine,
+        lineIndex: line.placement.lineIndex,
+      );
+      newTextBoxes.add(tb);
+      recognizedBuffers.add(text);
+    }
+
+    if (newTextBoxes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Empty text — original handwriting was preserved.'),
+        ),
+      );
+      return;
+    }
+
+    _canvasKey.currentState?.applyTextBoxConversionWithUndo(
+      removeStrokeIds: convertedStrokeIds,
+      addedTextBoxes: newTextBoxes,
+    );
+
+    final mergedIndex =
+        '${page.recognizedText}\n${recognizedBuffers.join('\n')}'.trim();
+    final updated = page.copyWith(
+      recognizedText: mergedIndex,
+      strokes:
+          page.strokes.where((s) => !convertedStrokeIds.contains(s.id)).toList(),
+      textBoxes: [...page.textBoxes, ...newTextBoxes],
+    );
+    setState(() {
+      _pages[_currentPageIndex] = updated;
+      if (res.lines.last.candidates.length > 1) {
+        _quickFixElementId = newTextBoxes.last.id;
+        _quickFixCandidates = res.lines.last.candidates;
+      } else {
+        _quickFixElementId = null;
+        _quickFixCandidates = const [];
+      }
+    });
+    _scheduleAutosave(updated);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${res.engineName}: ${res.statusMessage}')),
+      SnackBar(
+        content: Text('Converted ${newTextBoxes.length} line(s) to editable text.'),
+      ),
     );
   }
 

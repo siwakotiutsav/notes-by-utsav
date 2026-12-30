@@ -15,7 +15,7 @@ void main() {
       late AutoTextWordBuffer buffer;
       buffer = AutoTextWordBuffer(
         debounceDuration: const Duration(milliseconds: 60),
-        onWordReady: (wordStrokes) {
+        onWordReady: (wordStrokes, _) {
           batches.add(wordStrokes);
           // Simulate user immediately starting the next word while batch 1 is recognizing!
           if (batches.length == 1) {
@@ -163,7 +163,7 @@ void main() {
                       setLocal(() => strokes = nextStrokes),
                   onTextBoxesChanged: (nextBoxes) =>
                       setLocal(() => textBoxes = nextBoxes),
-                  onAutoTextWordReady: (wordStrokes) {
+                  onAutoTextWordReady: (wordStrokes, _) {
                     recognizedBatch = wordStrokes;
                     canvasKey.currentState!.applyTextBoxConversionWithUndo(
                       removeStrokeIds: wordStrokes.map((s) => s.id).toSet(),

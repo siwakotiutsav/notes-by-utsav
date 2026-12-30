@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
 import '../math_ocr/latex_math_view.dart';
@@ -121,7 +122,8 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final ValueChanged<List<VectorShapeModel>>? onShapesChanged;
   final ValueChanged<List<TextBoxItem>>? onTextBoxesChanged;
   final ValueChanged<TextBoxItem>? onEditTextBox;
-  final ValueChanged<List<StrokeModel>>? onAutoTextWordReady;
+  final void Function(List<StrokeModel> wordStrokes, int generationId)?
+      onAutoTextWordReady;
   final void Function(StrokeModel originalInk, VectorShapeModel snappedShape)?
       onShapeSnapped;
   final void Function(List<StrokeModel> selectedStrokes)?
@@ -225,8 +227,8 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     _textBoxes = List<TextBoxItem>.from(widget.textBoxes);
     _autoTextBuffer = AutoTextWordBuffer(
       debounceDuration: const Duration(milliseconds: 650),
-      onWordReady: (wordStrokes) {
-        widget.onAutoTextWordReady?.call(wordStrokes);
+      onWordReady: (wordStrokes, generationId) {
+        widget.onAutoTextWordReady?.call(wordStrokes, generationId);
       },
     );
   }
@@ -389,6 +391,19 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     widget.onTextBoxesChanged?.call(_textBoxes);
   }
 
+  void _resizeTextBox(TextBoxItem tb, double delta) {
+    final nextSize = (tb.fontSize + delta).clamp(12.0, 40.0).toDouble();
+    if (nextSize == tb.fontSize) return;
+    _history.record(_strokes, _elements, _shapes, _textBoxes);
+    setState(() {
+      _textBoxes = _textBoxes
+          .map((item) =>
+              item.id == tb.id ? item.copyWith(fontSize: nextSize) : item)
+          .toList();
+    });
+    widget.onTextBoxesChanged?.call(_textBoxes);
+  }
+
   void _deleteTextBox(String id) {
     _history.record(_strokes, _elements, _shapes, _textBoxes);
     setState(() {
@@ -470,8 +485,12 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
 
   String? get selectedShapeId => _selectedShapeId;
   String? get selectedTextBoxId => _selectedTextBoxId;
+  bool isAutoTextGenerationValid(int generationId) =>
+      _autoTextBuffer.isGenerationValid(generationId);
+  void invalidateAutoTextInFlight() => _autoTextBuffer.invalidateInFlight();
 
   void undo() {
+    _autoTextBuffer.invalidateInFlight();
     final prev = _history.undo(_strokes, _elements, _shapes, _textBoxes);
     if (prev == null) return;
     setState(() {
@@ -489,6 +508,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void redo() {
+    _autoTextBuffer.invalidateInFlight();
     final next = _history.redo(_strokes, _elements, _shapes, _textBoxes);
     if (next == null) return;
     setState(() {
@@ -1135,6 +1155,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   }
 
   void _applyEraserAt(Offset pos) {
+    _autoTextBuffer.invalidateInFlight();
     final radius = math.max(12.0, widget.penThickness * 2.5);
     if (widget.activeTool == CanvasTool.partialEraser) {
       final next = <StrokeModel>[];
@@ -1500,6 +1521,38 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+              ),
+              IconButton(
+                key: const ValueKey('textbox_smaller_btn'),
+                tooltip: 'Smaller text',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.text_decrease_rounded,
+                    size: 16, color: Colors.white),
+                onPressed: () => _resizeTextBox(tb, -2.0),
+              ),
+              IconButton(
+                key: const ValueKey('textbox_larger_btn'),
+                tooltip: 'Larger text',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.text_increase_rounded,
+                    size: 16, color: Colors.white),
+                onPressed: () => _resizeTextBox(tb, 2.0),
+              ),
+              IconButton(
+                key: const ValueKey('textbox_copy_btn'),
+                tooltip: 'Copy text',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.copy_rounded,
+                    size: 16, color: Colors.white),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: tb.text));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      duration: Duration(seconds: 1),
+                      content: Text('Copied text to clipboard'),
+                    ),
+                  );
+                },
               ),
               IconButton(
                 key: const ValueKey('textbox_edit_btn'),
