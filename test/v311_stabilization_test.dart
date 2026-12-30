@@ -112,8 +112,9 @@ void main() {
         overrideLineHeight: space.lineHeight,
         overrideFirstLineY: space.firstLineY,
       );
-      // lineBounds.left == 72, centerY == 144 -> (144 - 48) / 32 = 3.0 -> snappedY = 144
-      expect(p1.origin.dx, closeTo(72.0, 0.001));
+      // origin.dx matches exact clusters[0].bounds.left (lineBounds.left),
+      // centerY == 144 -> (144 - 48) / 32 = 3.0 -> snappedY = 144
+      expect(p1.origin.dx, closeTo(clusters[0].bounds.left, 0.001));
       expect(p1.lineIndex, equals(3));
       expect(p1.snappedBaselineY, closeTo(48.0 + 3 * 32.0, 0.001));
       expect(p1.fontSize, closeTo((32.0 * 0.65).clamp(12.0, 36.0), 0.001));
