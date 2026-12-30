@@ -33,7 +33,7 @@ void main() {
     test('OfflineOcrSpellchecker fixes common 1-char OCR slips while preserving numbers', () {
       expect(
         OfflineOcrSpellchecker.normalizeText('rn0rning c1ass 2026'),
-        equals('rn0rning c1ass 2026'), // multi-slip stays untouched safely
+        equals('rn0rning class 2026'),
       );
       expect(
         OfflineOcrSpellchecker.normalizeText('rnorning clata Hell0 2026'),
