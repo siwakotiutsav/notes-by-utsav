@@ -86,10 +86,20 @@ class OfflineOcrSpellchecker {
 
     for (final (from, to) in _substitutions) {
       if (!lower.contains(from)) continue;
-      final candidate = lower.replaceAll(from, to);
-      if (_commonWords.contains(candidate)) {
-        final cased = _applyCase(core, candidate);
-        return '$prefix$cased$suffix';
+      // Try replacing each individual occurrence first (e.g., "rnorning" -> "morning").
+      int searchFrom = 0;
+      while (true) {
+        final idx = lower.indexOf(from, searchFrom);
+        if (idx < 0) break;
+        final single = lower.replaceRange(idx, idx + from.length, to);
+        if (_commonWords.contains(single)) {
+          return '$prefix${_applyCase(core, single)}$suffix';
+        }
+        searchFrom = idx + 1;
+      }
+      final all = lower.replaceAll(from, to);
+      if (_commonWords.contains(all)) {
+        return '$prefix${_applyCase(core, all)}$suffix';
       }
     }
     return raw;
