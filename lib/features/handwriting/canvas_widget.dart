@@ -272,6 +272,8 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   void cancelActiveTouchStroke() {
     if (_activePointerKind == PointerDeviceKind.touch) {
       _holdTimer?.cancel();
+      _preSnapOriginalStroke = null;
+      _pendingSnappedShape = null;
       _activePointerId = null;
       _activePointerKind = null;
       _shapeStart = null;
@@ -323,6 +325,8 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     required List<TextBoxItem> addedTextBoxes,
   }) {
     _history.record(_strokes, _elements, _shapes, _textBoxes);
+    _selectToTextRectNotifier.value = null;
+    _selectToTextStart = null;
     setState(() {
       _strokes = _strokes.where((s) => !removeStrokeIds.contains(s.id)).toList();
       _textBoxes = [..._textBoxes, ...addedTextBoxes];
@@ -822,6 +826,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     }
 
     // Pen tool (zero widget-tree rebuild on pointer down/move!)
+    _holdTimer?.cancel();
+    _preSnapOriginalStroke = null;
+    _pendingSnappedShape = null;
     if (widget.autoTextMode) {
       _autoTextBuffer.onPointerDown();
     }
@@ -886,24 +893,6 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
         _applyEraserAt(pos);
       }
       return;
-    }
-
-    // Tapping an existing vector shape in Lasso or Shape tool selects it for manipulation.
-    if (widget.activeTool == CanvasTool.lasso ||
-        widget.activeTool == CanvasTool.shape) {
-      final hit = _hitTestShape(pos);
-      if (hit != null) {
-        setState(() {
-          _selectedShapeId = hit.id;
-          _selectedStrokeIds = {};
-        });
-        _activePointerId = null;
-        _activePointerKind = null;
-        return;
-      }
-    }
-    if (_selectedShapeId != null) {
-      setState(() => _selectedShapeId = null);
     }
 
     if (widget.activeTool == CanvasTool.selectToText &&
@@ -987,8 +976,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       active,
       shapeId: _uuid.v4(),
     );
-    final previewStroke = ShapeRecognizer.recognize(active);
-    if (vectorShape != null && previewStroke != null && mounted) {
+    if (vectorShape != null && mounted) {
+      final previewStroke =
+          ShapeRecognizer.buildPreviewStroke(vectorShape, active);
       _preSnapOriginalStroke = active;
       _pendingSnappedShape = vectorShape;
       _activeStrokeNotifier.value = previewStroke;
@@ -1118,10 +1108,13 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
                   activeStroke.shapeType == ShapeType.arrow)
               ? activeStroke.points.first.offset
               : null,
-          endOffset: (activeStroke.shapeType == ShapeType.line ||
-                  activeStroke.shapeType == ShapeType.arrow)
-              ? activeStroke.points.last.offset
-              : null,
+          endOffset: activeStroke.shapeType == ShapeType.arrow
+              ? (activeStroke.points.length >= 2
+                  ? activeStroke.points[1].offset
+                  : activeStroke.points.last.offset)
+              : (activeStroke.shapeType == ShapeType.line
+                  ? activeStroke.points.last.offset
+                  : null),
         );
         _activeStrokeNotifier.value = null;
         _shapeStart = null;

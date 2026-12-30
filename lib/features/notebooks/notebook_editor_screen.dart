@@ -1205,15 +1205,10 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       addedTextBoxes: newTextBoxes,
     );
 
+    final latestPage = pageIdx < _pages.length ? _pages[pageIdx] : currentPage;
     final mergedIndex =
-        '${currentPage.recognizedText} ${recognizedBuffers.join(' ')}'.trim();
-    final updated = currentPage.copyWith(
-      recognizedText: mergedIndex,
-      strokes: currentPage.strokes
-          .where((s) => !wordStrokeIds.contains(s.id))
-          .toList(),
-      textBoxes: [...currentPage.textBoxes, ...newTextBoxes],
-    );
+        '${latestPage.recognizedText} ${recognizedBuffers.join(' ')}'.trim();
+    final updated = latestPage.copyWith(recognizedText: mergedIndex);
     setState(() {
       if (pageIdx < _pages.length) {
         _pages[pageIdx] = updated;
@@ -1393,14 +1388,10 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       addedTextBoxes: newTextBoxes,
     );
 
+    final latestPage = _currentPage ?? page;
     final mergedIndex =
-        '${page.recognizedText}\n${recognizedBuffers.join('\n')}'.trim();
-    final updated = page.copyWith(
-      recognizedText: mergedIndex,
-      strokes:
-          page.strokes.where((s) => !convertedStrokeIds.contains(s.id)).toList(),
-      textBoxes: [...page.textBoxes, ...newTextBoxes],
-    );
+        '${latestPage.recognizedText}\n${recognizedBuffers.join('\n')}'.trim();
+    final updated = latestPage.copyWith(recognizedText: mergedIndex);
     setState(() {
       _pages[_currentPageIndex] = updated;
       if (res.lines.last.candidates.length > 1) {
@@ -1478,11 +1469,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       addedTextBoxes: [tb],
     );
 
-    final mergedIndex = '${page.recognizedText} ${placed.text}'.trim();
-    final updated = page.copyWith(
-      recognizedText: mergedIndex,
-      textBoxes: [...page.textBoxes, tb],
-    );
+    final latestPage = _currentPage ?? page;
+    final mergedIndex = '${latestPage.recognizedText} ${placed.text}'.trim();
+    final updated = latestPage.copyWith(recognizedText: mergedIndex);
     setState(() {
       _pages[_currentPageIndex] = updated;
       if (candidates.length > 1) {
@@ -2542,7 +2531,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           palmRejectionStylusOnly:
               (widget.settingsController?.settings ?? widget.settings)
                   .palmRejectionStylusOnly,
-          autoShapeHoldEnabled: widget.settings.autoShapeHoldEnabled,
+          autoShapeHoldEnabled: _liveSettings.autoShapeHoldEnabled,
           selectedShapeType: _shapeType,
           lineStyle: _lineStyle,
           shapeFillColor: _shapeFillColor,

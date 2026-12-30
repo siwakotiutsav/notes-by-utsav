@@ -67,7 +67,8 @@ class ShapeRecognizer {
         final radiiError = _ellipseFitError(pts, center, rx, ry);
         final corners = _detectCorners(pts, epsilon: math.max(12.0, diag * 0.07));
 
-        if (radiiError < 0.17 && corners.length >= 5) {
+        if ((radiiError < 0.17 && corners.length >= 5) ||
+            (radiiError < 0.11 && corners.length >= 4)) {
           final isNearCircle = (rx - ry).abs() / math.max(rx, ry) < 0.18;
           final finalRx = isNearCircle ? (rx + ry) / 2 : rx;
           final finalRy = isNearCircle ? (rx + ry) / 2 : ry;
@@ -120,7 +121,7 @@ class ShapeRecognizer {
     // 3. Arrow with V-tip drawn at the end
     if (pts.length >= 10) {
       final tipIndex = _farthestPointIndex(pts, start);
-      if (tipIndex > pts.length * 0.55 && tipIndex < pts.length - 2) {
+      if (tipIndex > pts.length * 0.55 && tipIndex < pts.length - 1) {
         final tip = pts[tipIndex].offset;
         final stemDist = (tip - start).distance;
         final stemDev = _maxPerpendicularDeviation(
@@ -155,6 +156,62 @@ class ShapeRecognizer {
     }
 
     return null;
+  }
+
+  /// Builds a preview [StrokeModel] directly from a detected [VectorShapeModel]
+  /// so Draw & Hold preview and committed vector shape always match identically.
+  static StrokeModel buildPreviewStroke(
+    VectorShapeModel shape,
+    StrokeModel template,
+  ) {
+    final pressure =
+        template.points.isNotEmpty ? template.points.first.pressure : 0.55;
+    final rect = shape.rect;
+    switch (shape.type) {
+      case ShapeType.line:
+        final a = shape.startOffset ?? rect.topLeft;
+        final b = shape.endOffset ?? rect.bottomRight;
+        return template.copyWith(
+          shapeType: ShapeType.line,
+          points: _sampleLine(a, b, pressure),
+        );
+      case ShapeType.arrow:
+        final a = shape.startOffset ?? rect.topLeft;
+        final b = shape.endOffset ?? rect.bottomRight;
+        return template.copyWith(
+          shapeType: ShapeType.arrow,
+          points: buildArrowPoints(a, b),
+        );
+      case ShapeType.circle:
+      case ShapeType.ellipse:
+        return template.copyWith(
+          shapeType: shape.type,
+          points: _sampleEllipse(rect.center, rect.width / 2, rect.height / 2),
+        );
+      case ShapeType.rectangle:
+        return template.copyWith(
+          shapeType: ShapeType.rectangle,
+          points: _samplePolygon([
+            rect.topLeft,
+            rect.topRight,
+            rect.bottomRight,
+            rect.bottomLeft,
+            rect.topLeft,
+          ]),
+        );
+      case ShapeType.triangle:
+        return template.copyWith(
+          shapeType: ShapeType.triangle,
+          points: _samplePolygon([
+            Offset(rect.center.dx, rect.top),
+            rect.bottomRight,
+            rect.bottomLeft,
+            Offset(rect.center.dx, rect.top),
+          ]),
+        );
+      case ShapeType.none:
+        return template;
+    }
   }
 
   /// Attempts to recognize a geometric shape from raw freehand points.
@@ -208,7 +265,8 @@ class ShapeRecognizer {
         final radiiError = _ellipseFitError(pts, center, rx, ry);
         final corners = _detectCorners(pts, epsilon: math.max(12.0, diag * 0.07));
 
-        if (radiiError < 0.17 && corners.length >= 5) {
+        if ((radiiError < 0.17 && corners.length >= 5) ||
+            (radiiError < 0.11 && corners.length >= 4)) {
           final isNearCircle = (rx - ry).abs() / math.max(rx, ry) < 0.18;
           final finalRx = isNearCircle ? (rx + ry) / 2 : rx;
           final finalRy = isNearCircle ? (rx + ry) / 2 : ry;
@@ -251,7 +309,7 @@ class ShapeRecognizer {
     // 3. Arrow check: long stem followed by a sharp turn near the tip
     if (pts.length >= 10) {
       final tipIndex = _farthestPointIndex(pts, start);
-      if (tipIndex > pts.length * 0.55 && tipIndex < pts.length - 2) {
+      if (tipIndex > pts.length * 0.55 && tipIndex < pts.length - 1) {
         final tip = pts[tipIndex].offset;
         final stemDist = (tip - start).distance;
         final stemDev = _maxPerpendicularDeviation(

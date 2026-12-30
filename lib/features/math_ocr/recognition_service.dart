@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -127,11 +128,33 @@ abstract class HandwritingRecognitionBackend {
 class _AndroidMlKitRecognitionBackend implements HandwritingRecognitionBackend {
   const _AndroidMlKitRecognitionBackend();
 
+  // Reuse DigitalInkRecognizer instances per languageCode and avoid awaiting
+  // `recognizer.close()` in the recognition hot path: google_mlkit_digital_ink_recognition
+  // 0.13.0 omits `result.success(null)` in `DigitalInkRecognizer.java#closeDetector`,
+  // which causes `await recognizer.close()` to hang forever on Android.
+  static final Map<String, ml_ink.DigitalInkRecognizer> _cachedRecognizers = {};
+
+  static ml_ink.DigitalInkRecognizer _getRecognizer(String languageCode) {
+    return _cachedRecognizers.putIfAbsent(
+      languageCode,
+      () => ml_ink.DigitalInkRecognizer(languageCode: languageCode),
+    );
+  }
+
+  static void _evictRecognizer(String languageCode) {
+    final existing = _cachedRecognizers.remove(languageCode);
+    if (existing != null) {
+      unawaited(existing.close().catchError((_) {}));
+    }
+  }
+
   @override
   Future<bool> isModelDownloaded(String languageCode) async {
     if (!Platform.isAndroid) return false;
     final manager = ml_ink.DigitalInkRecognizerModelManager();
-    return manager.isModelDownloaded(languageCode);
+    return manager.isModelDownloaded(languageCode).timeout(
+          const Duration(seconds: 6),
+        );
   }
 
   @override
@@ -188,6 +211,7 @@ class _AndroidMlKitRecognitionBackend implements HandwritingRecognitionBackend {
           errorMessage: 'Could not delete the offline handwriting model.',
         );
       }
+      _evictRecognizer(languageCode);
       return (success: true, errorMessage: null);
     } catch (e) {
       return (
@@ -220,23 +244,21 @@ class _AndroidMlKitRecognitionBackend implements HandwritingRecognitionBackend {
     }
     if (ink.strokes.isEmpty) return const [];
 
-    final recognizer = ml_ink.DigitalInkRecognizer(languageCode: languageCode);
-    try {
-      final context = ml_ink.DigitalInkRecognitionContext(
-        preContext: preContext,
-        writingArea: ml_ink.WritingArea(
-          width: normalizedInk.writingAreaWidth,
-          height: normalizedInk.writingAreaHeight,
-        ),
-      );
-      final rawCandidates = await recognizer.recognize(ink, context: context);
-      return rawCandidates
-          .map((c) => c.text.trim())
-          .where((t) => t.isNotEmpty)
-          .toList();
-    } finally {
-      await recognizer.close();
-    }
+    final recognizer = _getRecognizer(languageCode);
+    final context = ml_ink.DigitalInkRecognitionContext(
+      preContext: preContext,
+      writingArea: ml_ink.WritingArea(
+        width: normalizedInk.writingAreaWidth,
+        height: normalizedInk.writingAreaHeight,
+      ),
+    );
+    final rawCandidates = await recognizer
+        .recognize(ink, context: context)
+        .timeout(const Duration(seconds: 12));
+    return rawCandidates
+        .map((c) => c.text.trim())
+        .where((t) => t.isNotEmpty)
+        .toList();
   }
 
   @override
@@ -755,7 +777,12 @@ class HandwritingRecognitionService {
       final downloaded = await _backend.isModelDownloaded(languageCode);
       _modelStatusCache[languageCode] = downloaded;
       return downloaded;
-    } catch (_) {
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint(
+          '[HandwritingRecognition] isModelDownloaded($languageCode) failed: $e',
+        );
+      }
       return false;
     }
   }

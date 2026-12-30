@@ -2,6 +2,22 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [3.2.2] - 2026-12-30
+
+### Fixed
+- **ML Kit Digital Ink Infinite Hang (`lib/features/math_ocr/recognition_service.dart`)**:
+  - Fixed a silent hang on Android where `await recognizer.close()` waited forever because `google_mlkit_digital_ink_recognition` `0.13.0` omits `result.success(null)` in `DigitalInkRecognizer.java#closeDetector`.
+  - Cached reusable `DigitalInkRecognizer` instances per `languageCode` (evicted asynchronously on model delete), added timeouts to `recognize()` and `isModelDownloaded()`, and logged model-check failures in debug mode.
+- **Concurrent Handwriting Conversion Snapshot Safety (`lib/features/notebooks/notebook_editor_screen.dart`, `lib/features/handwriting/canvas_widget.dart`)**:
+  - Re-read the latest `_pages` snapshot after `applyTextBoxConversionWithUndo()` across `Auto-Text`, `Lasso → Convert to Text`, and `Zoom Writing Window` so concurrent strokes written during recognition or preview are never overwritten.
+  - Cleared `_selectToTextRectNotifier` / `_selectToTextStart` on conversion completion so no lingering dashed selection box remains.
+- **Smart Shape Detection / Draw & Hold (`lib/features/handwriting/canvas_widget.dart`, `lib/features/handwriting/shape_recognizer.dart`, `lib/features/notebooks/notebook_editor_screen.dart`)**:
+  - Removed the accidentally duplicated shape hit-test / deselect block from `_onPointerMove` that hijacked and cancelled active `Shape` / `Lasso` drags when passing over an existing vector shape.
+  - Unified Draw & Hold snapping onto `ShapeRecognizer.detectVectorShape` + new `ShapeRecognizer.buildPreviewStroke` so mismatched thresholds between `detectVectorShape` and `recognize` can no longer silently drop valid snaps.
+  - Improved circle/ellipse recognition when RDP yields 4 corners with low radial error (`< 0.11`) without affecting rectangles/squares.
+  - Fixed `ShapeType.arrow` committed `endOffset` in the Shape tool to use the arrow tip (`points[1]`) instead of the right wing (`points.last`).
+  - Wired `autoShapeHoldEnabled` in `NotebookEditorScreen` to `_liveSettings` instead of the stale initial `widget.settings` snapshot and cleared stale snap state on new pointer down / touch cancellation.
+
 ## [3.2.1] - 2026-12-29
 
 ### Fixed (Handwriting-to-Text Repair)
