@@ -1061,9 +1061,9 @@ class HandwritingRecognitionService {
         textInsertionStatus: 'awaiting_model_download',
         errorSummary: modelCheckError ?? 'Digital Ink ($languageCode) model not downloaded.',
       ));
-      return PageHandwritingConversionResult(
+      return const PageHandwritingConversionResult(
         success: false,
-        lines: const [],
+        lines: [],
         engineName: 'ML Kit Digital Ink',
         statusMessage:
             'Install the offline English handwriting model (~20 MB) for accurate S Pen recognition.',

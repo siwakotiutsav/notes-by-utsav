@@ -18,17 +18,14 @@ class _MockRecognitionBackend implements HandwritingRecognitionBackend {
     this.modelDownloaded = true,
     this.downloadSucceeds = true,
     this.digitalInkResult = const ['Hello world'],
-    this.ocrFallbackResult = const ['Fallback text'],
-    this.throwOnDigitalInk = false,
-    this.throwOnOcr = false,
   });
 
   bool modelDownloaded;
   bool downloadSucceeds;
   List<String> digitalInkResult;
-  List<String> ocrFallbackResult;
-  bool throwOnDigitalInk;
-  bool throwOnOcr;
+  List<String> ocrFallbackResult = const ['Fallback text'];
+  bool throwOnDigitalInk = false;
+  bool throwOnOcr = false;
 
   int modelCheckCalls = 0;
   int digitalInkCalls = 0;
