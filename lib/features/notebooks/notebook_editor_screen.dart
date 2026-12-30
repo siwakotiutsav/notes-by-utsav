@@ -125,6 +125,9 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
   // Read-Only / View Mode lock (browse notes & PDFs without accidental marks)
   bool _isReadOnlyMode = false;
 
+  // Live Auto-Text mode (650ms pause after writing converts word in-place to font text)
+  bool _autoTextMode = false;
+
   // Writing tool state
   CanvasTool _activeTool = CanvasTool.pen;
   late PenType _penType;
@@ -175,6 +178,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
         widget.settings.softKeyboardSuppressed;
     final initialSettings = widget.settingsController?.settings ?? widget.settings;
     _toolbarVisible = !initialSettings.toolbarCollapsed;
+    _autoTextMode = initialSettings.autoTextMode;
     if (initialSettings.isZoomLocked) {
       _zoomController.setZoomLocked(
         true,
@@ -994,6 +998,115 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
       setState(() => _pages[_currentPageIndex] = updated);
       _scheduleAutosave(updated);
     }
+  }
+
+  void _toggleAutoTextMode() {
+    final next = !_autoTextMode;
+    setState(() {
+      _autoTextMode = next;
+      if (next) {
+        _activeTool = CanvasTool.pen;
+        if (_penType == PenType.highlighter) {
+          _penType = PenType.fountain;
+        }
+      }
+    });
+    final sc = widget.settingsController;
+    if (sc != null) {
+      sc.update(sc.settings.copyWith(autoTextMode: next));
+    }
+    _showBriefBanner(
+      next
+          ? 'Auto-Text ON — write a word and pause briefly to convert'
+          : 'Auto-Text OFF — normal handwriting ink mode',
+    );
+  }
+
+  Future<void> _handleAutoTextWord(List<StrokeModel> wordStrokes) async {
+    final page = _currentPage;
+    if (page == null || wordStrokes.isEmpty) return;
+    final pageIdx = _currentPageIndex;
+
+    final res = await HandwritingRecognitionService.recognizeLinesWithAlignment(
+      strokes: wordStrokes,
+      paperType: page.paperType,
+      pageWidth: page.width,
+      pageHeight: page.height,
+      coordinateSpace: page.coordinateSpace,
+      singleWordMode: true,
+    );
+
+    if (!mounted) return;
+    if (!res.success || res.lines.isEmpty) {
+      // Never fail silently: keep original handwritten strokes intact on page.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 3),
+          content: Text('${res.engineName}: ${res.statusMessage}'),
+        ),
+      );
+      return;
+    }
+
+    final currentPage =
+        pageIdx < _pages.length ? _pages[pageIdx] : _currentPage;
+    if (currentPage == null) return;
+
+    final defaultFont = BundledConversionFonts.sanitize(
+      (widget.settingsController?.settings ?? widget.settings)
+          .defaultConversionFont,
+    );
+    final wordStrokeIds = wordStrokes.map((s) => s.id).toSet();
+    final newTextBoxes = <TextBoxItem>[];
+    final recognizedBuffers = <String>[];
+
+    for (final line in res.lines) {
+      final tb = TextBoxItem(
+        id: _uuid.v4(),
+        text: line.bestText,
+        x: line.placement.origin.dx
+            .clamp(0.0, math.max(0.0, currentPage.width - 24.0))
+            .toDouble(),
+        y: line.placement.origin.dy
+            .clamp(4.0, math.max(4.0, currentPage.height - 28.0))
+            .toDouble(),
+        fontSize: line.placement.fontSize,
+        fontFamily: defaultFont,
+        color: _penColor.toARGB32(),
+        alternates: line.candidates,
+        isLineAligned: line.placement.isSnappedToLine,
+        lineIndex: line.placement.lineIndex,
+      );
+      newTextBoxes.add(tb);
+      recognizedBuffers.add(line.bestText);
+    }
+
+    // Atomic swap: removes ONLY this word's strokes (leaving any new next-word
+    // strokes untouched) and pushes a single Undo step.
+    _canvasKey.currentState?.applyTextBoxConversionWithUndo(
+      removeStrokeIds: wordStrokeIds,
+      addedTextBoxes: newTextBoxes,
+    );
+
+    final mergedIndex =
+        '${currentPage.recognizedText} ${recognizedBuffers.join(' ')}'.trim();
+    final updated = currentPage.copyWith(
+      recognizedText: mergedIndex,
+      strokes: currentPage.strokes
+          .where((s) => !wordStrokeIds.contains(s.id))
+          .toList(),
+      textBoxes: [...currentPage.textBoxes, ...newTextBoxes],
+    );
+    setState(() {
+      if (pageIdx < _pages.length) {
+        _pages[pageIdx] = updated;
+      }
+      if (res.lines.last.candidates.length > 1) {
+        _quickFixElementId = newTextBoxes.last.id;
+        _quickFixCandidates = res.lines.last.candidates;
+      }
+    });
+    _scheduleAutosave(updated, pageIndex: pageIdx);
   }
 
   Future<void> _handleHandwritingToText(List<StrokeModel> strokes) async {
@@ -2207,6 +2320,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           showRuler: _showRuler && index == _currentPageIndex && !_isReadOnlyMode,
           snapToGrid: _snapToGrid,
           readOnly: _isReadOnlyMode,
+          autoTextMode: _autoTextMode && !_isReadOnlyMode,
           coordinateSpace: pg.coordinateSpace,
           isMultitouchNavigating: _isMultitouchNavigating,
           zoomLensRect:
@@ -2223,6 +2337,7 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               : null,
           onEditElement: _openElementEditor,
           onEditTextBox: _openTextBoxEditor,
+          onAutoTextWordReady: _handleAutoTextWord,
           onConvertSelectionToText: _handleHandwritingToText,
           onConvertSelectionToMath: _handleHandwritingToMath,
           onOpenInternalLink: (nbId, pgIdx) {
@@ -2233,22 +2348,25 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
           },
           onChanged: (strokes, elements) {
             _currentPageIndex = index;
+            final latest = index < _pages.length ? _pages[index] : pg;
             _scheduleAutosave(
-              pg.copyWith(strokes: strokes, elements: elements),
+              latest.copyWith(strokes: strokes, elements: elements),
               pageIndex: index,
             );
           },
           onShapesChanged: (shapes) {
             _currentPageIndex = index;
+            final latest = index < _pages.length ? _pages[index] : pg;
             _scheduleAutosave(
-              pg.copyWith(shapes: shapes),
+              latest.copyWith(shapes: shapes),
               pageIndex: index,
             );
           },
           onTextBoxesChanged: (textBoxes) {
             _currentPageIndex = index;
+            final latest = index < _pages.length ? _pages[index] : pg;
             _scheduleAutosave(
-              pg.copyWith(textBoxes: textBoxes),
+              latest.copyWith(textBoxes: textBoxes),
               pageIndex: index,
             );
           },
@@ -2565,29 +2683,28 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
               onTap: () => setState(() => _activeTool = CanvasTool.lasso),
             ),
             // One-Tap Screen-Region Select-to-Text Toggle
+            // Live Auto-Text Toggle (pause 650ms after writing a word -> in-place aligned font text)
             Tooltip(
-              message: 'Select Region to Convert Handwriting → Typed Font Text',
+              message: _autoTextMode
+                  ? 'Auto-Text ON — Pause 650ms after writing a word to convert in-place. Tap to return to normal ink.'
+                  : 'Auto-Text OFF — Tap to enable live handwriting-to-text conversion while writing.',
               child: InkWell(
-                key: const ValueKey('select_to_text_toggle_btn'),
+                key: const ValueKey('auto_text_toggle_btn'),
                 borderRadius: BorderRadius.circular(10),
-                onTap: () => setState(() {
-                  _activeTool = _activeTool == CanvasTool.selectToText
-                      ? CanvasTool.pen
-                      : CanvasTool.selectToText;
-                }),
+                onTap: _toggleAutoTextMode,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 140),
                   margin: const EdgeInsets.symmetric(horizontal: 3),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
                   decoration: BoxDecoration(
-                    color: _activeTool == CanvasTool.selectToText
+                    color: _autoTextMode
                         ? scheme.primaryContainer
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: _activeTool == CanvasTool.selectToText
+                      color: _autoTextMode
                           ? scheme.primary
-                          : Colors.transparent,
+                          : scheme.outline.withValues(alpha: 0.35),
                       width: 1.3,
                     ),
                   ),
@@ -2595,19 +2712,19 @@ class _NotebookEditorScreenState extends State<NotebookEditorScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        Icons.document_scanner_outlined,
+                        Icons.text_fields_rounded,
                         size: 19,
-                        color: _activeTool == CanvasTool.selectToText
+                        color: _autoTextMode
                             ? scheme.primary
                             : scheme.onSurface,
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        'Ink→Text',
+                        'Auto-Text',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
-                          color: _activeTool == CanvasTool.selectToText
+                          color: _autoTextMode
                               ? scheme.primary
                               : scheme.onSurface,
                         ),

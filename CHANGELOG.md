@@ -2,6 +2,17 @@
 
 All notable changes to **Notes by Utsav** are documented in this file.
 
+## [3.2.0] - 2026-12-29
+
+### Added & Improved
+- **Live Handwriting-to-Text Toggle ("Auto-Text" Mode)**:
+  - Replaced the manual Select-to-Text toolbar toggle with a persisted **`Auto-Text`** (`T`) toggle button right in the main editor toolbar (defaults OFF for normal ink writing).
+  - When **Auto-Text** is ON, strokes for the current word buffer seamlessly in `AutoTextWordBuffer` with a **650ms pause debounce timer** (reset on every `onPointerDown` / `onPointerMove`).
+  - **Zero dropped words while converting:** Snapshots and clears `_pendingWordStrokes` *before* awaiting recognition so writing the next word immediately flows into a fresh buffer without interrupting or losing strokes.
+  - Runs the single-word Hybrid Recognition Engine (ML Kit Digital Ink primary + bundled Latin OCR fallback with `debugPrint` diagnostics and SnackBar error feedback), atomically erases only that word's ink strokes, inserts a line-aligned `TextBoxItem` in the user's selected bundled offline font (`Inter` / `PatrickHand` / `JetBrainsMono`), and supports single-tap **Undo** back to the original ink.
+- **Race-Free Concurrent Autosave**:
+  - Updated canvas `onChanged` / `onShapesChanged` / `onTextBoxesChanged` callbacks to merge against the latest `_pages[index]` snapshot so concurrent word conversion and live writing never overwrite each other.
+
 ## [3.1.1] - 2026-12-29
 
 ### Fixed & Stabilized

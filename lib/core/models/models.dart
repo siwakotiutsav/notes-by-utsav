@@ -331,6 +331,7 @@ class AppSettings {
     this.syncFolderProvider = '',
     this.wifiAutoSyncEnabled = true,
     this.defaultConversionFont = 'Inter',
+    this.autoTextMode = false,
     this.settingsSchemaVersion = 2,
   });
 
@@ -372,6 +373,7 @@ class AppSettings {
   final String syncFolderProvider;
   final bool wifiAutoSyncEnabled;
   final String defaultConversionFont;
+  final bool autoTextMode;
   final int settingsSchemaVersion;
 
   List<PenPreset> get effectiveFavoritePens {
@@ -424,6 +426,7 @@ class AppSettings {
     String? syncFolderProvider,
     bool? wifiAutoSyncEnabled,
     String? defaultConversionFont,
+    bool? autoTextMode,
     int? settingsSchemaVersion,
   }) {
     return AppSettings(
@@ -473,6 +476,7 @@ class AppSettings {
       wifiAutoSyncEnabled: wifiAutoSyncEnabled ?? this.wifiAutoSyncEnabled,
       defaultConversionFont:
           defaultConversionFont ?? this.defaultConversionFont,
+      autoTextMode: autoTextMode ?? this.autoTextMode,
       settingsSchemaVersion:
           settingsSchemaVersion ?? this.settingsSchemaVersion,
     );
@@ -517,6 +521,7 @@ class AppSettings {
         'syncFolderProvider': syncFolderProvider,
         'wifiAutoSyncEnabled': wifiAutoSyncEnabled,
         'defaultConversionFont': defaultConversionFont,
+        'autoTextMode': autoTextMode,
         'settingsSchemaVersion': settingsSchemaVersion,
       };
 
@@ -586,6 +591,7 @@ class AppSettings {
       defaultConversionFont: BundledConversionFonts.sanitize(
         json['defaultConversionFont'] as String?,
       ),
+      autoTextMode: json['autoTextMode'] as bool? ?? false,
       settingsSchemaVersion: 2,
     );
   }

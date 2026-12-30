@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/models/models.dart';
 import '../math_ocr/latex_math_view.dart';
 import '../math_ocr/recognition_service.dart';
+import 'auto_text_buffer.dart';
 import 'ink_beautifier.dart';
 import 'paper_painter.dart';
 import 'shape_recognizer.dart';
@@ -65,6 +66,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.showRuler = false,
     this.snapToGrid = false,
     this.readOnly = false,
+    this.autoTextMode = false,
     this.coordinateSpace,
     this.isMultitouchNavigating = false,
     this.zoomLensRect,
@@ -74,6 +76,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
     this.onShapesChanged,
     this.onTextBoxesChanged,
     this.onEditTextBox,
+    this.onAutoTextWordReady,
     this.onShapeSnapped,
     this.onConvertSelectionToText,
     this.onConvertSelectionToMath,
@@ -107,6 +110,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final bool showRuler;
   final bool snapToGrid;
   final bool readOnly;
+  final bool autoTextMode;
   final PageCoordinateSpace? coordinateSpace;
   final bool isMultitouchNavigating;
   final Rect? zoomLensRect;
@@ -117,6 +121,7 @@ class HandwritingCanvasWidget extends StatefulWidget {
   final ValueChanged<List<VectorShapeModel>>? onShapesChanged;
   final ValueChanged<List<TextBoxItem>>? onTextBoxesChanged;
   final ValueChanged<TextBoxItem>? onEditTextBox;
+  final ValueChanged<List<StrokeModel>>? onAutoTextWordReady;
   final void Function(StrokeModel originalInk, VectorShapeModel snappedShape)?
       onShapeSnapped;
   final void Function(List<StrokeModel> selectedStrokes)?
@@ -195,6 +200,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   Offset? _lastMovePos;
   Offset? _shapeStart;
 
+  // Live Auto-Text 650ms debounced word buffer
+  late final AutoTextWordBuffer _autoTextBuffer;
+
   // Lasso state & clipboard
   Set<String> _selectedStrokeIds = {};
   Offset? _dragSelectionStart;
@@ -215,6 +223,12 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     _elements = List<PageElementModel>.from(widget.elements);
     _shapes = List<VectorShapeModel>.from(widget.shapes);
     _textBoxes = List<TextBoxItem>.from(widget.textBoxes);
+    _autoTextBuffer = AutoTextWordBuffer(
+      debounceDuration: const Duration(milliseconds: 650),
+      onWordReady: (wordStrokes) {
+        widget.onAutoTextWordReady?.call(wordStrokes);
+      },
+    );
   }
 
   @override
@@ -232,6 +246,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     if (oldWidget.textBoxes != widget.textBoxes) {
       _textBoxes = List<TextBoxItem>.from(widget.textBoxes);
     }
+    if (oldWidget.autoTextMode && !widget.autoTextMode) {
+      _autoTextBuffer.clear();
+    }
     if (!oldWidget.isMultitouchNavigating && widget.isMultitouchNavigating) {
       cancelActiveTouchStroke();
     }
@@ -240,6 +257,7 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
   @override
   void dispose() {
     _holdTimer?.cancel();
+    _autoTextBuffer.dispose();
     _activeStrokeNotifier.dispose();
     _lassoPointsNotifier.dispose();
     _selectToTextRectNotifier.dispose();
@@ -784,6 +802,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     }
 
     // Pen tool (zero widget-tree rebuild on pointer down/move!)
+    if (widget.autoTextMode) {
+      _autoTextBuffer.onPointerDown();
+    }
     final snapped = _applySnapping(pos);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final stroke = _createEmptyStroke(
@@ -905,6 +926,9 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
     }
 
     if (activeStroke != null) {
+      if (widget.autoTextMode) {
+        _autoTextBuffer.onPointerMove();
+      }
       final snapped = _applySnapping(pos);
       final pts = activeStroke.points;
       if (pts.isNotEmpty && (pts.last.offset - snapped).distance < 1.1) {
@@ -924,7 +948,8 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
       _activeStrokeNotifier.value = activeStroke.copyWith(points: updatedPts);
 
       // Draw & Hold (~400ms stationary stylus hold) snaps to an editable VectorShapeModel
-      if (widget.autoShapeHoldEnabled) {
+      // Disabled while Auto-Text mode is active so letters like 'o'/'l' convert cleanly.
+      if (widget.autoShapeHoldEnabled && !widget.autoTextMode) {
         if (_lastMovePos == null || (snapped - _lastMovePos!).distance > 4.5) {
           _lastMovePos = snapped;
           _holdTimer?.cancel();
@@ -1100,6 +1125,12 @@ class HandwritingCanvasWidgetState extends State<HandwritingCanvasWidget> {
         _strokes = [..._strokes, finalized];
       });
       widget.onChanged(_strokes, _elements);
+      if (widget.autoTextMode &&
+          widget.activeTool == CanvasTool.pen &&
+          finalized.penType != PenType.highlighter &&
+          finalized.points.isNotEmpty) {
+        _autoTextBuffer.addStrokeAndStartTimer(finalized);
+      }
     }
   }
 

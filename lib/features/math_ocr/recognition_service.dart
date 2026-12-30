@@ -661,6 +661,7 @@ class HandwritingRecognitionService {
     required double pageWidth,
     required double pageHeight,
     PageCoordinateSpace? coordinateSpace,
+    bool singleWordMode = false,
     String languageCode = defaultLanguageCode,
   }) async {
     if (strokes.isEmpty) {
@@ -705,10 +706,26 @@ class HandwritingRecognitionService {
             pageWidth: effectiveWidth,
             pageHeight: effectiveHeight,
           );
-    final clusters = HandwritingLineLayoutEngine.clusterStrokesIntoLines(
-      strokes,
-      templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
-    );
+    final List<HandwritingLineCluster> clusters;
+    if (singleWordMode && totalBounds != null) {
+      // Keep all strokes of a single debounced Auto-Text word in one cluster so
+      // detached dots/crossbars (i, j, t) are never split into separate lines.
+      final valid = strokes.where((s) => s.points.isNotEmpty).toList();
+      clusters = valid.isEmpty
+          ? const []
+          : [
+              HandwritingLineCluster(
+                strokes: valid,
+                bounds: totalBounds,
+                midY: totalBounds.center.dy,
+              ),
+            ];
+    } else {
+      clusters = HandwritingLineLayoutEngine.clusterStrokesIntoLines(
+        strokes,
+        templateLineHeight: metrics.isLined ? metrics.lineHeight : null,
+      );
+    }
 
     final inkDownloaded = await isLanguageModelDownloaded(
       languageCode: languageCode,
